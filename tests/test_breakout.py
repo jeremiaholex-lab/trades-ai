@@ -61,3 +61,21 @@ def test_stop_price_is_below_close_and_positive():
     stop = strategy.stop_price(bars, len(bars) - 1)
 
     assert 0 < stop < bars["close"].iloc[-1]
+
+def test_exit_when_close_falls_below_the_fast_average():
+    # 30 bars rising, then a sharp drop below the 20-bar average.
+    closes = [100.0 + i for i in range(30)] + [100.0]
+    highs = [c + 1 for c in closes]
+    bars = make_bars(highs, closes)
+
+    exit_signal = BreakoutStrategy(lookback=20).exits(bars)
+
+    assert bool(exit_signal.iloc[-1]) is True
+    assert not exit_signal.iloc[:-1].any()
+
+
+def test_no_exit_while_price_stays_above_the_fast_average():
+    closes = [100.0 + i for i in range(40)]
+    bars = make_bars([c + 1 for c in closes], closes)
+
+    assert not BreakoutStrategy(lookback=20).exits(bars).any()

@@ -34,3 +34,8 @@ class BreakoutStrategy:
         floor_distance = close * self.min_stop_pct
         distance = max(a * self.atr_stop_mult, floor_distance)
         return round(max(close - distance, 0.01), 6)
+
+    def exits(self, bars: pd.DataFrame) -> pd.Series:
+        """Leave when momentum is gone: a close below the fast average."""
+        fast = bars["close"].rolling(self.lookback).mean()
+        return ((bars["close"] < fast) & fast.notna()).fillna(False).astype(bool)

@@ -38,3 +38,8 @@ class PullbackStrategy:
         window = bars["low"].iloc[max(0, i - 4) : i + 1]
         recent_low = float(window.min())
         return round(max(recent_low * (1 - self.buffer_pct), 0.01), 6)
+
+    def exits(self, bars: pd.DataFrame) -> pd.Series:
+        """Leave when the uptrend breaks: a close below the slow average."""
+        slow = bars["close"].rolling(self.sma_slow).mean()
+        return ((bars["close"] < slow) & slow.notna()).fillna(False).astype(bool)

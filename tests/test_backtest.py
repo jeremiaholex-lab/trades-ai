@@ -169,3 +169,38 @@ def test_no_trades_when_nothing_fires(settings):
 
     assert result.trades == []
     assert result.metrics.trades == 0
+
+def test_exit_signal_closes_at_next_open(settings):
+    class WithExit(ScriptedStrategy):
+        def exits(self, bars):
+            mask = [i == 2 for i in range(len(bars))]
+            return pd.Series(mask, index=bars.index)
+
+    bars = bars_from(
+        [
+            (100, 101, 99, 100),   # 0 signal
+            (110, 111, 109, 110),  # 1 fill 110
+            (111, 112, 109, 111),  # 2 exit signal
+            (120, 121, 119, 120),  # 3 exit at open 120
+            (100, 101, 99, 100),   # 4 price collapses
+            (90, 91, 89, 90),      # 5 would be the "hold to the end" exit
+        ]
+    )
+    strategy = WithExit(entry_bars=[0], stop_distance=5)
+
+    result = run_backtest(bars, strategy, settings, "TEST")
+
+    assert len(result.trades) == 1
+    assert result.trades[0].exit_reason == "signal"
+    # Holding to the final close would have exited at 90, not 120.
+    assert result.trades[0].exit_price == pytest.approx(120.0)
+    assert result.trades[0].exit_ts == bars.index[3]
+
+
+def test_strategy_without_exit_signal_still_works(settings):
+    bars = bars_from([(100, 101, 99, 100), (110, 111, 109, 110), (111, 112, 110, 111)])
+    strategy = ScriptedStrategy(entry_bars=[0], stop_distance=5)
+
+    result = run_backtest(bars, strategy, settings, "TEST")
+
+    assert len(result.trades) == 1

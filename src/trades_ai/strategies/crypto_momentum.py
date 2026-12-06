@@ -33,3 +33,8 @@ class CryptoMomentumStrategy:
         a = float(atr(bars, 14).iloc[i])
         distance = max(a * self.atr_stop_mult, close * self.min_stop_pct)
         return round(max(close - distance, 0.01), 6)
+
+    def exits(self, bars: pd.DataFrame) -> pd.Series:
+        """Leave when momentum is gone: a close below the fast average."""
+        fast = bars["close"].rolling(self.lookback).mean()
+        return ((bars["close"] < fast) & fast.notna()).fillna(False).astype(bool)

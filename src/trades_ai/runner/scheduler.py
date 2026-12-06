@@ -37,6 +37,7 @@ class Runner:
         actions: list[str] = []
         try:
             self._manage_crypto_stops(now, dry_run, actions)
+            self._manage_exit_signals(now, dry_run, actions)
 
             equity = self.broker.account_equity()
             day_pnl = self.broker.day_pnl()
@@ -158,6 +159,41 @@ class Runner:
                 f"{'would submit' if dry_run else 'submitted'} {symbol} qty={decision.qty} stop={decision.stop_price}"
             )
             return
+
+    def _manage_exit_signals(self, now: datetime, dry_run: bool, actions: list[str]) -> None:
+        """Close positions whose strategy says the move is over.
+
+        Stops are a floor; this is the planned exit. Without it a winner would
+        ride all the way back down into the stop.
+        """
+        for position in self.broker.positions():
+            strategies = CRYPTO_STRATEGIES if "/" in position.symbol else STOCK_STRATEGIES
+            for name, cls in strategies.items():
+                if not self.settings.strategy_enabled(name):
+                    continue
+                bars = self.market.bars(position.symbol, lookback_days=LOOKBACK_BARS)
+                if len(bars) < 30:
+                    continue
+                strategy = cls(**self._strategy_kwargs(name, cls))
+                exits = strategy.exits(bars)
+                if not bool(exits.iloc[-1]):
+                    continue
+
+                coid = f"{position.symbol.replace('/', '-')}-{now:%Y%m%d%H%M%S}-exit"
+                if self.journal.has_client_order_id(coid):
+                    continue
+                self.journal.record(
+                    "order_submitted",
+                    position.symbol,
+                    {"client_order_id": coid, "qty": position.qty, "exit": True},
+                    f"{name} exit signal: close below the fast average",
+                )
+                if not dry_run:
+                    self.broker.submit_exit(position.symbol, position.qty, coid)
+                actions.append(
+                    f"{'would exit' if dry_run else 'exited'} {position.symbol}: {name} exit signal"
+                )
+                break
 
     def _manage_crypto_stops(self, now: datetime, dry_run: bool, actions: list[str]) -> None:
         stops = self._stored_stops()

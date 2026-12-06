@@ -64,3 +64,12 @@ def test_stop_is_below_entry_and_positive():
     stop = strategy.stop_price(bars, len(bars) - 1)
 
     assert 0 < stop < bars["close"].iloc[-1]
+
+def test_exit_when_close_drops_below_slow_average():
+    closes = [50.0 + i for i in range(60)] + [40.0]
+    bars = make_bars(closes)
+
+    exit_signal = PullbackStrategy(sma_fast=20, sma_slow=50).exits(bars)
+
+    assert bool(exit_signal.iloc[-1]) is True
+    assert not exit_signal.iloc[:-1].any()

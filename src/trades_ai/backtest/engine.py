@@ -58,6 +58,7 @@ def run_backtest(
         return BacktestResult([], curve, compute_metrics([], curve, equity))
 
     signals = strategy.entries(bars)
+    exits = strategy.exits(bars) if hasattr(strategy, "exits") else None
     trades: list[Trade] = []
     equity_points: list[tuple[pd.Timestamp, float]] = []
     cash = equity
@@ -88,6 +89,28 @@ def run_backtest(
                         pnl=pnl,
                         r_multiple=pnl_per_share / position["risk_per_share"],
                         exit_reason="stop",
+                    )
+                )
+                position = None
+            elif exits is not None and bool(exits.iloc[i - 1]):
+                # Momentum gone: leave at this bar's open.
+                exit_price = float(bar["open"])
+                exit_price -= _cost(exit_price, total_cost_bps)
+                pnl_per_share = exit_price - position["entry_price"]
+                pnl = pnl_per_share * position["qty"]
+                cash += pnl
+                realized += pnl
+                trades.append(
+                    Trade(
+                        symbol=symbol,
+                        entry_ts=position["entry_ts"],
+                        entry_price=position["entry_price"],
+                        exit_ts=ts,
+                        exit_price=exit_price,
+                        qty=position["qty"],
+                        pnl=pnl,
+                        r_multiple=pnl_per_share / position["risk_per_share"],
+                        exit_reason="signal",
                     )
                 )
                 position = None

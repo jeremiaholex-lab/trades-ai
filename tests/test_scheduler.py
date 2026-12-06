@@ -260,3 +260,36 @@ def test_cycle_errors_are_journaled_and_do_not_crash(settings, tmp_path):
     errors = journal.events(kind="error")
     assert errors
     assert actions
+
+def test_exit_signal_closes_a_held_stock_position(settings, tmp_path):
+    # A held AAPL position whose bars now close below the fast average.
+    falling = breakout_bars()
+    falling.loc[falling.index[-1], "close"] = 50.0
+    falling.loc[falling.index[-1], "low"] = 49.0
+    falling.loc[falling.index[-1], "high"] = 51.0
+
+    broker = FakeBroker(
+        market_open=True,
+        positions=[Position(symbol="AAPL", qty=10, avg_entry_price=100.0, market_value=500.0)],
+    )
+    journal = Journal(tmp_path / "j.sqlite")
+    journal.record("order_submitted", "AAPL", {"client_order_id": "c1", "stop_price": 40.0}, "")
+    runner = make_runner(settings, broker, FakeMarket({"AAPL": falling}), journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+
+    assert broker.exits and broker.exits[0][0] == "AAPL"
+
+
+def test_held_position_above_its_exit_rule_is_kept(settings, tmp_path):
+    broker = FakeBroker(
+        market_open=True,
+        positions=[Position(symbol="AAPL", qty=10, avg_entry_price=100.0, market_value=1090.0)],
+    )
+    journal = Journal(tmp_path / "j.sqlite")
+    journal.record("order_submitted", "AAPL", {"client_order_id": "c1", "stop_price": 90.0}, "")
+    runner = make_runner(settings, broker, FakeMarket({"AAPL": breakout_bars()}), journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+
+    assert broker.exits == []

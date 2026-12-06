@@ -47,3 +47,12 @@ def test_name_and_stop():
     assert strategy.name == "crypto_momentum"
     stop = strategy.stop_price(bars, len(bars) - 1)
     assert 0 < stop < bars["close"].iloc[-1]
+
+def test_exit_when_close_drops_below_fast_average():
+    closes = [100.0 + i for i in range(30)] + [95.0]
+    bars = make_bars([c + 1 for c in closes], closes)
+
+    exit_signal = CryptoMomentumStrategy(lookback=20).exits(bars)
+
+    assert bool(exit_signal.iloc[-1]) is True
+    assert not exit_signal.iloc[:-1].any()

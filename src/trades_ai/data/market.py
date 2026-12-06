@@ -107,29 +107,33 @@ class MarketData:
         out = out[out["volume"].fillna(0) >= 0]
         return out.sort_index()
 
-    def _client(self):
+    def _client(self, crypto: bool):
+        """Build only the client that is needed: a crypto backtest should not
+        require stock API keys."""
         from alpaca.data.historical import CryptoHistoricalDataClient, StockHistoricalDataClient
 
         key = self.settings.api_key or None
         secret = self.settings.secret_key or None
-        return StockHistoricalDataClient(key, secret), CryptoHistoricalDataClient(key, secret)
+        if crypto:
+            return CryptoHistoricalDataClient(key, secret)
+        return StockHistoricalDataClient(key, secret)
 
     def _fetch(self, symbol: str, start: datetime, end: datetime) -> pd.DataFrame:
         """Fetch bars from Alpaca. Tests monkeypatch this seam."""
         from alpaca.data.requests import CryptoBarsRequest, StockBarsRequest
-        from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
-        stock_client, crypto_client = self._client()
+        crypto = self.is_crypto(symbol)
+        client = self._client(crypto)
         timeframe = self._timeframe_for(symbol)
 
-        if self.is_crypto(symbol):
+        if crypto:
             request = CryptoBarsRequest(
                 symbol_or_symbols=symbol,
                 timeframe=timeframe,
                 start=start,
                 end=end,
             )
-            response = crypto_client.get_crypto_bars(request)
+            response = client.get_crypto_bars(request)
         else:
             request = StockBarsRequest(
                 symbol_or_symbols=symbol,
@@ -137,7 +141,7 @@ class MarketData:
                 start=start,
                 end=end,
             )
-            response = stock_client.get_stock_bars(request)
+            response = client.get_stock_bars(request)
 
         df = response.df
         if isinstance(df.index, pd.MultiIndex):
