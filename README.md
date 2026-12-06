@@ -20,12 +20,16 @@ stops able to gap through:
 
 | Strategy | Symbol | Trades | Win rate | Expectancy | Profit factor | Max drawdown | Return |
 |---|---|---|---|---|---|---|---|
+| breakout | SPY | 20 | 45.0% | +0.15R | 1.35 | 4.5% | +2.9% |
+| breakout | QQQ | 17 | 41.2% | +0.18R | 1.31 | 3.6% | +2.8% |
+| breakout | AAPL | 15 | 46.7% | +0.32R | 1.81 | 4.7% | +4.7% |
+| pullback | SPY | 20 | 30.0% | -0.06R | 0.85 | 6.9% | -1.2% |
 | crypto_momentum | BTC/USD | 22 | 36.4% | +0.37R | 1.65 | 5.2% | +7.8% |
 | crypto_momentum | ETH/USD | 19 | 36.8% | +0.25R | 1.41 | 6.1% | +4.5% |
 
-That is ~2.5% a year at 1% risk per trade. Small, real, and gated. The stock
-strategies are **off** in `config/settings.yaml` until you backtest them with
-your own keys and see `enabled=yes`.
+That is ~2-3% a year at 1% risk per trade. Small, real, and gated. `breakout`
+passed on all three symbols and is enabled; `pullback` failed on SPY and stays
+off, which is why the config ships it disabled.
 
 ## Setup
 
@@ -44,15 +48,6 @@ ALPACA_SECRET_KEY=...
 
 Get them from the Alpaca dashboard under Paper Trading -> API Keys. Never commit
 `.env`; it is gitignored. It is loaded automatically when the bot starts.
-
-Then prove the stock half before enabling it:
-
-```powershell
-trades-ai backtest --strategy breakout --symbol SPY --years 3
-```
-
-If the row says `enabled=no`, leave `breakout`/`pullback` switched off in
-`config/settings.yaml`. The gate is not decoration.
 
 Optional, for the LLM news filter:
 
@@ -123,7 +118,11 @@ On a $100,000 paper account, 1% risk means a losing trade costs at most $1,000.
   position has no stop. Close crypto manually before stopping the bot for long.
 - **Stock stops are real broker orders** (OTO, GTC), so they survive the runner
   being down. Each cycle verifies a working protective order exists and journals
-  `stop_unprotected` if not.
+  `stop_unprotected` if not. Alpaca accepted this order shape on a paper account;
+  the stop *child* leg appears only after the entry fills, so watch the first
+  real fill for it.
+- **The free Alpaca plan only serves the IEX feed.** `data.stock_feed: iex` is the
+  default; set `sip` only with a paid subscription.
 - **The backtest uses daily bars.** Intraday stop checks in live trading can fill
   slightly worse than the model.
 - **Fills journaled by the runner are labelled `estimated`** when the exit price

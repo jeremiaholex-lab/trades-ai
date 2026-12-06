@@ -56,7 +56,9 @@ class MarketData:
         start = end - timedelta(days=lookback_days)
         # Lookback is part of the cache key: a wider request must not be served a
         # narrower cache, and the same request should not refetch.
-        cache_file = self.cache_dir / f"{_safe_name(symbol)}_{timeframe}_{lookback_days}d.csv"
+        cache_file = self.cache_dir / (
+            f"{_safe_name(symbol)}_{timeframe}_{lookback_days}d_{self.settings.stock_feed}.csv"
+        )
 
         if cache_file.exists() and not self._is_stale(cache_file):
             cached = self._read_cache(cache_file)
@@ -135,11 +137,16 @@ class MarketData:
             )
             response = client.get_crypto_bars(request)
         else:
+            # The free Alpaca plan has no SIP entitlement; IEX is the feed it
+            # will actually serve. Configurable for paid accounts.
+            from alpaca.data.enums import DataFeed
+
             request = StockBarsRequest(
                 symbol_or_symbols=symbol,
                 timeframe=timeframe,
                 start=start,
                 end=end,
+                feed=DataFeed(self.settings.stock_feed),
             )
             response = client.get_stock_bars(request)
 

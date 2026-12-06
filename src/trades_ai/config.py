@@ -30,6 +30,7 @@ DEFAULTS = {
     "strategies": {},
     "advisor": {"enabled": False},
     "costs": {"slippage_bps": 5.0, "crypto_fee_bps": 10.0},
+    "data": {"stock_feed": "iex"},
     "schedule": {"crypto_interval_minutes": 15, "stock_interval_minutes": 15},
 }
 
@@ -47,6 +48,7 @@ class Settings:
     advisor_enabled: bool = False
     slippage_bps: float = 5.0
     crypto_fee_bps: float = 10.0
+    stock_feed: str = "iex"
     schedule: dict = field(default_factory=dict)
     api_key: str = ""
     secret_key: str = ""
@@ -106,6 +108,7 @@ def load_settings(path: Path | str | None = None) -> Settings:
     universe = merged.get("universe") or {}
     costs = merged.get("costs") or {}
     advisor = merged.get("advisor") or {}
+    data = merged.get("data") or {}
 
     settings = Settings(
         mode=mode,
@@ -119,6 +122,7 @@ def load_settings(path: Path | str | None = None) -> Settings:
         advisor_enabled=bool(advisor.get("enabled", False)),
         slippage_bps=float(costs.get("slippage_bps", 5.0)),
         crypto_fee_bps=float(costs.get("crypto_fee_bps", 10.0)),
+        stock_feed=str(data.get("stock_feed", "iex")),
         schedule=dict(merged.get("schedule") or {}),
         api_key=os.environ.get("ALPACA_API_KEY", ""),
         secret_key=os.environ.get("ALPACA_SECRET_KEY", ""),
