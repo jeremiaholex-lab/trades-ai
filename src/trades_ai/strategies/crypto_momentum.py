@@ -1,0 +1,35 @@
+"""Crypto momentum: the breakout rule, tuned for 24/7 crypto bars."""
+
+from __future__ import annotations
+
+import pandas as pd
+
+from trades_ai.strategies.base import atr, prior_high
+
+
+class CryptoMomentumStrategy:
+    """Long when a crypto bar closes above the prior lookback-bar high.
+
+    Same shape as BreakoutStrategy, kept separate so crypto tuning (stop
+    distance, lookback) can move without touching the stock rule.
+    """
+
+    def __init__(self, lookback: int = 20, atr_stop_mult: float = 2.0, min_stop_pct: float = 0.01):
+        self.lookback = lookback
+        self.atr_stop_mult = atr_stop_mult
+        self.min_stop_pct = min_stop_pct
+        self.name = "crypto_momentum"
+
+    def entries(self, bars: pd.DataFrame) -> pd.Series:
+        if len(bars) <= self.lookback:
+            return pd.Series(False, index=bars.index)
+
+        window_high = prior_high(bars, self.lookback)
+        signal = (bars["close"] > window_high) & window_high.notna()
+        return signal.fillna(False).astype(bool)
+
+    def stop_price(self, bars: pd.DataFrame, i: int) -> float:
+        close = float(bars["close"].iloc[i])
+        a = float(atr(bars, 14).iloc[i])
+        distance = max(a * self.atr_stop_mult, close * self.min_stop_pct)
+        return round(max(close - distance, 0.01), 6)
