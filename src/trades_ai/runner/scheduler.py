@@ -1,8 +1,14 @@
 """The runner: wake up, look at the market, decide, and place orders that pass risk.
 
 Order of operations in every cycle is deliberate:
-  halt check -> manage open stops -> (per symbol) signal -> advisor -> risk -> order.
+  clock -> protect open positions -> planned exits -> reconcile fills
+  -> (per symbol) signal -> advisor -> risk -> order.
 Each stage that says no journals why, so the report can explain every decision.
+
+Two rules dominate this file:
+  * No position may sit without a stop. If one is found, the journal says so.
+  * The daily loss limit and max open positions are checked against the state
+    as it changes *during* the cycle, not as it looked at the start.
 """
 
 from __future__ import annotations
@@ -18,7 +24,7 @@ from trades_ai.strategies.pullback import PullbackStrategy
 
 STOCK_STRATEGIES = {"breakout": BreakoutStrategy, "pullback": PullbackStrategy}
 CRYPTO_STRATEGIES = {"crypto_momentum": CryptoMomentumStrategy}
-LOOKBACK_BARS = 120
+LOOKBACK_BARS = 120  # calendar days of history handed to the strategies
 
 
 class Runner:
@@ -35,44 +41,54 @@ class Runner:
     def cycle(self, now: datetime | None = None, dry_run: bool = False) -> list[str]:
         now = now or datetime.now(timezone.utc)
         actions: list[str] = []
-        try:
-            self._manage_crypto_stops(now, dry_run, actions)
-            self._manage_exit_signals(now, dry_run, actions)
+        self._exited_this_cycle = set()
 
+        try:
+            market_open = self.broker.is_market_open()
+        except Exception as exc:
+            self._error("-", exc, "could not read the market clock")
+            market_open = False
+        if not market_open:
+            actions.append("stock market closed: stock signals and exits skipped")
+
+        # 1. Protection first. Never let a position sit naked because the rest
+        #    of the cycle failed.
+        self._check_protection(dry_run, actions)
+        self._manage_crypto_stops(now, dry_run, actions)
+
+        # 2. Planned exits and bookkeeping.
+        self._manage_exit_signals(now, market_open, dry_run, actions)
+        if not dry_run:
+            self._reconcile_closed_positions(now, actions)
+
+        # 3. New entries.
+        try:
             equity = self.broker.account_equity()
             day_pnl = self.broker.day_pnl()
-            if self.risk.daily_halt(day_pnl, equity):
-                self.journal.record(
-                    "risk_reject",
-                    "-",
-                    {"day_pnl": day_pnl, "equity": equity},
-                    "daily loss limit reached: no new entries today",
-                )
-                actions.append(f"halted: day P&L {day_pnl:.2f} against {equity:.2f} equity")
-                return actions
+        except Exception as exc:
+            self._error("-", exc, "could not read the account: no entries this cycle")
+            return actions
 
-            market_open = self.broker.is_market_open()
-            held = {p.symbol for p in self.broker.positions()}
-            open_positions = len(held)
+        if self.risk.daily_halt(day_pnl, equity):
+            self.journal.record(
+                "risk_reject",
+                "-",
+                {"day_pnl": day_pnl, "equity": equity},
+                "daily loss limit reached: no new entries today",
+            )
+            actions.append(f"halted: day P&L {day_pnl:.2f} against {equity:.2f} equity")
+            return actions
 
-            if market_open:
-                for symbol in self.settings.universe_stocks:
-                    self._consider(symbol, STOCK_STRATEGIES, equity, open_positions, day_pnl, held, now, dry_run, actions)
-            else:
-                actions.append("stock market closed: stock signals skipped")
-
-            for symbol in self.settings.universe_crypto:
-                self._consider(symbol, CRYPTO_STRATEGIES, equity, open_positions, day_pnl, held, now, dry_run, actions)
-
-        except Exception:
-            self.journal.record("error", "-", {"traceback": traceback.format_exc()}, "cycle failed")
-            actions.append("error: cycle failed, see journal")
-
+        self._enter_positions(now, market_open, equity, day_pnl, dry_run, actions)
         return actions
 
     def run_forever(self, sleep_seconds: int | None = None) -> None:
         interval = sleep_seconds or int(
-            self.settings.schedule.get("stock_interval_minutes", 15) * 60
+            min(
+                self.settings.schedule.get("stock_interval_minutes", 15),
+                self.settings.schedule.get("crypto_interval_minutes", 15),
+            )
+            * 60
         )
         try:
             while True:
@@ -83,24 +99,50 @@ class Runner:
         except KeyboardInterrupt:
             self.journal.record("report", "-", {}, "runner stopped by user")
 
-    # --- internals -----------------------------------------------------
+    # --- entries -------------------------------------------------------
+
+    def _enter_positions(
+        self, now: datetime, market_open: bool, equity: float, day_pnl: float, dry_run: bool, actions: list[str]
+    ) -> None:
+        held = {p.symbol for p in self.broker.positions()}
+        available = self._available_cash(equity)
+        state = {
+            "held": held,
+            "open_positions": len(held),
+            "committed": 0.0,
+            "cash": max(0.0, available),
+        }
+
+        if market_open:
+            for symbol in self.settings.universe_stocks:
+                self._consider_safely(symbol, STOCK_STRATEGIES, equity, day_pnl, now, dry_run, actions, state)
+
+        for symbol in self.settings.universe_crypto:
+            self._consider_safely(symbol, CRYPTO_STRATEGIES, equity, day_pnl, now, dry_run, actions, state)
+
+    def _consider_safely(self, symbol, strategies, equity, day_pnl, now, dry_run, actions, state) -> None:
+        try:
+            self._consider(symbol, strategies, equity, day_pnl, now, dry_run, actions, state)
+        except Exception as exc:
+            # One broken symbol must never stop the others from being managed.
+            self._error(symbol, exc, "symbol check failed")
+            actions.append(f"error on {symbol}: {type(exc).__name__}")
 
     def _consider(
         self,
         symbol: str,
         strategies: dict,
         equity: float,
-        open_positions: int,
         day_pnl: float,
-        held: set[str],
         now: datetime,
         dry_run: bool,
         actions: list[str],
+        state: dict,
     ) -> None:
-        if symbol in held:
+        if symbol in state["held"]:
             return
 
-        bars = self.market.bars(symbol, lookback_days=LOOKBACK_BARS)
+        bars = self._closed_bars(symbol, now)
         if len(bars) < 30:
             return
 
@@ -131,18 +173,22 @@ class Runner:
                 price=price,
                 stop_price=stop,
                 equity=equity,
-                open_positions=open_positions,
+                open_positions=state["open_positions"],
                 day_pnl=day_pnl,
-                held_symbols=held,
+                held_symbols=state["held"],
+                cash=state["cash"] - state["committed"],
             )
             if not decision.allowed:
                 self.journal.record("risk_reject", symbol, {"price": price, "stop": stop}, decision.reason)
                 actions.append(f"risk rejected {symbol}: {decision.reason}")
                 return
 
-            coid = f"{symbol.replace('/', '-')}-{now:%Y%m%d%H%M%S}-{name}"
+            coid = self._entry_coid(symbol, name, bars.index[-1])
             if self.journal.has_client_order_id(coid):
                 actions.append(f"skipped {symbol}: order {coid} already submitted")
+                return
+            if not dry_run and symbol in self.broker.open_order_symbols():
+                actions.append(f"skipped {symbol}: an order for it is already working")
                 return
 
             # Journal BEFORE submitting: a crash between the two must never
@@ -150,86 +196,290 @@ class Runner:
             self.journal.record(
                 "order_submitted",
                 symbol,
-                {"client_order_id": coid, "qty": decision.qty, "price": price, "stop_price": decision.stop_price},
+                {
+                    "client_order_id": coid,
+                    "qty": decision.qty,
+                    "price": price,
+                    "stop_price": decision.stop_price,
+                    "strategy": name,
+                },
                 f"{name} entry: {decision.reason}",
             )
             if not dry_run:
-                self.broker.submit_entry(symbol, decision.qty, decision.stop_price, coid)
+                try:
+                    self.broker.submit_entry(symbol, decision.qty, decision.stop_price, coid)
+                except Exception as exc:
+                    self.journal.record(
+                        "order_failed",
+                        symbol,
+                        {"client_order_id": coid},
+                        f"entry rejected by broker: {type(exc).__name__}: {exc}",
+                    )
+                    actions.append(f"order failed for {symbol}: {type(exc).__name__}")
+                    return
+
+            # Count it immediately: a hot open must not become 8 positions.
+            state["held"].add(symbol)
+            state["open_positions"] += 1
+            state["committed"] += decision.qty * price
             actions.append(
                 f"{'would submit' if dry_run else 'submitted'} {symbol} qty={decision.qty} stop={decision.stop_price}"
             )
             return
 
-    def _manage_exit_signals(self, now: datetime, dry_run: bool, actions: list[str]) -> None:
-        """Close positions whose strategy says the move is over.
+    # --- protection ----------------------------------------------------
 
-        Stops are a floor; this is the planned exit. Without it a winner would
-        ride all the way back down into the stop.
-        """
-        for position in self.broker.positions():
-            strategies = CRYPTO_STRATEGIES if "/" in position.symbol else STOCK_STRATEGIES
-            for name, cls in strategies.items():
-                if not self.settings.strategy_enabled(name):
-                    continue
-                bars = self.market.bars(position.symbol, lookback_days=LOOKBACK_BARS)
-                if len(bars) < 30:
-                    continue
-                strategy = cls(**self._strategy_kwargs(name, cls))
-                exits = strategy.exits(bars)
-                if not bool(exits.iloc[-1]):
-                    continue
+    def _check_protection(self, dry_run: bool, actions: list[str]) -> None:
+        """A stock stop lives at the broker. Verify it is actually there."""
+        try:
+            positions = self.broker.positions()
+            working = self.broker.open_order_symbols()
+        except Exception as exc:
+            self._error("-", exc, "could not verify protective orders")
+            return
 
-                coid = f"{position.symbol.replace('/', '-')}-{now:%Y%m%d%H%M%S}-exit"
-                if self.journal.has_client_order_id(coid):
-                    continue
-                self.journal.record(
-                    "order_submitted",
-                    position.symbol,
-                    {"client_order_id": coid, "qty": position.qty, "exit": True},
-                    f"{name} exit signal: close below the fast average",
-                )
-                if not dry_run:
-                    self.broker.submit_exit(position.symbol, position.qty, coid)
-                actions.append(
-                    f"{'would exit' if dry_run else 'exited'} {position.symbol}: {name} exit signal"
-                )
-                break
+        for position in positions:
+            if "/" in position.symbol:
+                continue  # crypto stops are managed client-side below
+            if position.symbol in working:
+                continue
+            self.journal.record(
+                "stop_unprotected",
+                position.symbol,
+                {"qty": position.qty},
+                "no working protective order found for this stock position",
+            )
+            actions.append(f"WARNING {position.symbol}: stock position has no working stop")
 
     def _manage_crypto_stops(self, now: datetime, dry_run: bool, actions: list[str]) -> None:
-        stops = self._stored_stops()
-        for position in self.broker.positions():
+        entries = self._open_entries()
+        try:
+            positions = self.broker.positions()
+        except Exception as exc:
+            self._error("-", exc, "could not read positions for stop management")
+            return
+
+        for position in positions:
             if "/" not in position.symbol:
                 continue
-            stop = stops.get(position.symbol)
-            if stop is None:
+            entry = entries.get(position.symbol)
+            if entry is None or entry.get("stop") is None:
+                self.journal.record(
+                    "stop_unprotected",
+                    position.symbol,
+                    {"qty": position.qty},
+                    "crypto position has no recorded stop - it is unprotected",
+                )
+                actions.append(f"WARNING {position.symbol}: crypto position has no recorded stop")
                 continue
+
             bars = self.market.bars(position.symbol, lookback_days=5)
             if len(bars) == 0:
+                self.journal.record(
+                    "stop_unprotected",
+                    position.symbol,
+                    {"stop": entry["stop"]},
+                    "no price data: cannot evaluate the crypto stop",
+                )
+                actions.append(f"WARNING {position.symbol}: no price data to check the stop")
                 continue
+
+            stop = float(entry["stop"])
             price = float(bars["close"].iloc[-1])
             if price > stop:
                 continue
-            coid = f"{position.symbol.replace('/', '-')}-{now:%Y%m%d%H%M%S}-stop"
+
+            coid = self._exit_coid(position.symbol, entry, "stop")
+            if self.journal.has_client_order_id(coid):
+                continue
+            try:
+                if not dry_run:
+                    self.broker.submit_exit(position.symbol, position.qty, coid)
+            except Exception as exc:
+                self.journal.record(
+                    "order_failed",
+                    position.symbol,
+                    {"client_order_id": coid},
+                    f"stop exit rejected by broker: {type(exc).__name__}: {exc}",
+                )
+                actions.append(f"stop exit FAILED for {position.symbol}: still unprotected")
+                continue
+
+            # Journal the exit only after it was actually sent, and only then
+            # does _open_entries stop treating the position as protected.
             self.journal.record(
                 "stop_exit",
                 position.symbol,
                 {"client_order_id": coid, "price": price, "stop": stop},
                 f"price {price} at or below stop {stop}",
             )
-            if not dry_run:
-                self.broker.submit_exit(position.symbol, position.qty, coid)
+            self._exited_this_cycle.add(position.symbol)
             actions.append(f"{'would exit' if dry_run else 'exited'} {position.symbol} at stop {stop}")
 
-    def _stored_stops(self) -> dict[str, float]:
-        stops: dict[str, float] = {}
+    def _manage_exit_signals(self, now: datetime, market_open: bool, dry_run: bool, actions: list[str]) -> None:
+        """Close positions whose strategy says the move is over.
+
+        Stops are a floor; this is the planned exit. Without it a winner would
+        ride all the way back down into the stop.
+        """
+        entries = self._open_entries()
+        try:
+            positions = self.broker.positions()
+        except Exception as exc:
+            self._error("-", exc, "could not read positions for exit signals")
+            return
+
+        for position in positions:
+            if position.symbol in self._exited_this_cycle:
+                continue  # already sent an exit for it this cycle: never double-sell
+            is_crypto = "/" in position.symbol
+            if not is_crypto and not market_open:
+                continue  # never submit a stock exit at 3am
+            entry = entries.get(position.symbol, {})
+
+            # Use the strategy that opened the position, not every strategy.
+            name = entry.get("strategy") or self._default_strategy(position.symbol)
+            cls = (CRYPTO_STRATEGIES if is_crypto else STOCK_STRATEGIES).get(name)
+            if cls is None or not self.settings.strategy_enabled(name):
+                continue
+
+            try:
+                bars = self._closed_bars(position.symbol, now)
+                if len(bars) < 30:
+                    continue
+                strategy = cls(**self._strategy_kwargs(name, cls))
+                exits = strategy.exits(bars)
+            except Exception as exc:
+                self._error(position.symbol, exc, "could not evaluate the exit signal")
+                continue
+            if not bool(exits.iloc[-1]):
+                continue
+
+            coid = self._exit_coid(position.symbol, entry, "exit")
+            if self.journal.has_client_order_id(coid):
+                continue
+            try:
+                if not dry_run:
+                    self.broker.submit_exit(position.symbol, position.qty, coid)
+            except Exception as exc:
+                self.journal.record(
+                    "order_failed",
+                    position.symbol,
+                    {"client_order_id": coid},
+                    f"exit rejected by broker: {type(exc).__name__}: {exc}",
+                )
+                actions.append(f"exit failed for {position.symbol}: {type(exc).__name__}")
+                continue
+
+            price = float(bars["close"].iloc[-1])
+            self._record_fill(position.symbol, entry, price, coid, f"{name} exit signal")
+            self._exited_this_cycle.add(position.symbol)
+            actions.append(f"{'would exit' if dry_run else 'exited'} {position.symbol}: {name} exit signal")
+
+    def _reconcile_closed_positions(self, now: datetime, actions: list[str]) -> None:
+        """A position that vanished was closed at the broker (e.g. a stop leg).
+
+        Without this the journal never learns a trade closed, the report shows
+        no trades, and the go-live gate can never be counted.
+        """
+        try:
+            held = {p.symbol for p in self.broker.positions()}
+            working = self.broker.open_order_symbols()
+        except Exception as exc:
+            self._error("-", exc, "could not reconcile closed positions")
+            return
+
+        for symbol, entry in self._open_entries().items():
+            if symbol in held or symbol in working:
+                continue
+            price = self._last_price(symbol)
+            if price is None:
+                continue
+            self._record_fill(
+                symbol, entry, price, entry.get("client_order_id"), "position closed at broker", estimated=True
+            )
+            actions.append(f"reconciled {symbol}: position closed at broker")
+
+    def _record_fill(
+        self, symbol: str, entry: dict, exit_price: float, coid, reason: str, estimated: bool = False
+    ) -> None:
+        qty = float(entry.get("qty") or 0.0)
+        entry_price = entry.get("price")
+        pnl = None
+        if entry_price is not None and qty:
+            pnl = (exit_price - float(entry_price)) * qty
+        self.journal.record(
+            "order_filled",
+            symbol,
+            {
+                "client_order_id": coid,
+                "qty": qty,
+                "entry": entry_price,
+                "exit": exit_price,
+                "pnl": pnl,
+                "estimated": estimated,
+            },
+            reason,
+        )
+
+    # --- helpers -------------------------------------------------------
+
+    def _open_entries(self) -> dict[str, dict]:
+        """Entry orders with no recorded close: symbol -> entry details."""
+        entries: dict[str, dict] = {}
         for event in self.journal.events():
-            if event.kind == "order_submitted":
-                stop = event.payload.get("stop_price")
-                if stop is not None:
-                    stops[event.symbol] = float(stop)
-            elif event.kind == "stop_exit":
-                stops.pop(event.symbol, None)
-        return stops
+            if event.kind == "order_submitted" and not event.payload.get("exit"):
+                entries[event.symbol] = {
+                    "client_order_id": event.payload.get("client_order_id"),
+                    "stop": event.payload.get("stop_price"),
+                    "price": event.payload.get("price"),
+                    "qty": event.payload.get("qty"),
+                    "strategy": event.payload.get("strategy"),
+                }
+            elif event.kind in ("order_filled", "stop_exit"):
+                entries.pop(event.symbol, None)
+        return entries
+
+    def _entry_coid(self, symbol: str, strategy: str, bar_ts) -> str:
+        """Identity of the signal, not the clock, so a retry maps to the same id."""
+        return f"{symbol.replace('/', '-')}-{bar_ts:%Y%m%d}-{strategy}"
+
+    def _exit_coid(self, symbol: str, entry: dict, kind: str) -> str:
+        base = entry.get("client_order_id") or symbol.replace("/", "-")
+        return f"{base}-{kind}"
+
+    def _available_cash(self, equity: float) -> float:
+        getter = getattr(self.broker, "available_cash", None)
+        if callable(getter):
+            try:
+                return float(getter())
+            except Exception as exc:
+                self._error("-", exc, "could not read available cash")
+        return equity
+
+    def _last_price(self, symbol: str) -> float | None:
+        try:
+            bars = self.market.bars(symbol, lookback_days=5)
+        except Exception:
+            return None
+        if len(bars) == 0:
+            return None
+        return float(bars["close"].iloc[-1])
+
+    def _closed_bars(self, symbol: str, now: datetime):
+        """Bars up to the last *closed* period. An in-progress daily bar would
+        let live trade on a number the backtest never saw."""
+        bars = self.market.bars(symbol, lookback_days=LOOKBACK_BARS)
+        if len(bars) and getattr(bars.index[-1], "date", lambda: None)() == now.date():
+            return bars.iloc[:-1]
+        return bars
+
+    def _default_strategy(self, symbol: str) -> str:
+        names = CRYPTO_STRATEGIES if "/" in symbol else STOCK_STRATEGIES
+        for name in names:
+            if self.settings.strategy_enabled(name):
+                return name
+        return ""
 
     def _headlines(self, symbol: str) -> list[str]:
         if not self.settings.advisor_enabled:
@@ -238,10 +488,21 @@ class Runner:
             from trades_ai.data.news import NewsFeed
 
             return NewsFeed(self.settings).headlines(symbol)
-        except Exception:
+        except Exception as exc:
+            self.journal.record(
+                "error", symbol, {}, f"news feed unavailable: {type(exc).__name__}: {exc}"
+            )
             return []
 
     def _strategy_kwargs(self, name: str, cls) -> dict:
         cfg = self.settings.strategy_config(name)
         allowed = set(getattr(cls.__init__, "__code__").co_varnames[1:])
         return {k: v for k, v in cfg.items() if k != "enabled" and k in allowed}
+
+    def _error(self, symbol: str, exc: Exception, context: str) -> None:
+        self.journal.record(
+            "error",
+            symbol,
+            {"traceback": traceback.format_exc()},
+            f"{context}: {type(exc).__name__}: {exc}",
+        )

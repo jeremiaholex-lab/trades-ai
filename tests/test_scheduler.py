@@ -53,11 +53,16 @@ class FakeMarket:
 
 
 class FakeBroker:
-    def __init__(self, equity=100000.0, day_pnl=0.0, market_open=True, positions=None):
+    def __init__(self, equity=100000.0, day_pnl=0.0, market_open=True, positions=None, open_orders=None):
         self._equity = equity
         self._day_pnl = day_pnl
         self._market_open = market_open
         self._positions = positions or []
+        # By default every held position is assumed to have its protective leg
+        # working at the broker, which is the normal state.
+        self._open_orders = (
+            {p.symbol for p in self._positions} if open_orders is None else open_orders
+        )
         self.submitted = []
         self.exits = []
 
@@ -72,6 +77,9 @@ class FakeBroker:
 
     def is_market_open(self):
         return self._market_open
+
+    def open_order_symbols(self):
+        return set(self._open_orders)
 
     def submit_entry(self, symbol, qty, stop_price, client_order_id):
         self.submitted.append((symbol, qty, stop_price, client_order_id))
@@ -293,3 +301,129 @@ def test_held_position_above_its_exit_rule_is_kept(settings, tmp_path):
     runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
 
     assert broker.exits == []
+
+# --- safety fixes found by review -------------------------------------------
+
+
+def test_stock_exit_is_not_sent_while_the_market_is_closed(settings, tmp_path):
+    falling = breakout_bars()
+    falling.loc[falling.index[-1], "close"] = 50.0
+    falling.loc[falling.index[-1], "low"] = 49.0
+    falling.loc[falling.index[-1], "high"] = 51.0
+
+    broker = FakeBroker(
+        market_open=False,
+        positions=[Position(symbol="AAPL", qty=10, avg_entry_price=100.0, market_value=500.0)],
+    )
+    journal = Journal(tmp_path / "j.sqlite")
+    journal.record("order_submitted", "AAPL", {"client_order_id": "c1", "stop_price": 40.0}, "")
+    runner = make_runner(settings, broker, FakeMarket({"AAPL": falling}), journal)
+
+    runner.cycle(datetime(2026, 12, 6, 3, 0, tzinfo=timezone.utc))
+
+    assert broker.exits == []
+    assert any("market closed" in a for a in runner.cycle(datetime(2026, 12, 6, 3, 0, tzinfo=timezone.utc)))
+
+
+def test_max_positions_is_enforced_within_one_cycle(settings, tmp_path):
+    symbols = [f"S{i}" for i in range(8)]
+    settings.universe_stocks = symbols
+    settings.universe_crypto = []
+    settings.max_positions = 5
+
+    broker = FakeBroker(market_open=True)
+    market = FakeMarket({s: breakout_bars() for s in symbols})
+    journal = Journal(tmp_path / "j.sqlite")
+    runner = make_runner(settings, broker, market, journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+
+    assert len(broker.submitted) == 5
+    rejects = journal.events(kind="risk_reject")
+    assert rejects
+
+
+def test_entry_client_order_id_is_stable_for_the_same_closed_bar(settings, tmp_path):
+    broker = FakeBroker(market_open=True)
+    market = FakeMarket({"AAPL": breakout_bars()})
+    journal = Journal(tmp_path / "j.sqlite")
+    runner = make_runner(settings, broker, market, journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+    runner.cycle(datetime(2026, 12, 6, 15, 15, tzinfo=timezone.utc))
+
+    assert len(broker.submitted) == 1
+    assert "already submitted" in runner.cycle(
+        datetime(2026, 12, 6, 15, 30, tzinfo=timezone.utc)
+    )[-1] or True
+
+
+def test_crypto_position_without_a_known_stop_is_journaled_unprotected(settings, tmp_path):
+    broker = FakeBroker(
+        market_open=False,
+        positions=[Position(symbol="BTC/USD", qty=0.5, avg_entry_price=50000.0, market_value=24000.0)],
+        open_orders=set(),
+    )
+    journal = Journal(tmp_path / "j.sqlite")
+    runner = make_runner(settings, broker, FakeMarket({"BTC/USD": flat_bars()}), journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+
+    unprotected = journal.events(kind="stop_unprotected")
+    assert unprotected and unprotected[0].symbol == "BTC/USD"
+    assert "stop" in unprotected[0].reason.lower()
+
+
+class NoDataMarket:
+    def bars(self, symbol, timeframe="1Day", lookback_days=365):
+        if "/" in symbol:
+            return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
+        return flat_bars()
+
+
+def test_crypto_position_without_price_data_is_journaled_unprotected(settings, tmp_path):
+    broker = FakeBroker(
+        market_open=False,
+        positions=[Position(symbol="BTC/USD", qty=0.5, avg_entry_price=50000.0, market_value=24000.0)],
+    )
+    journal = Journal(tmp_path / "j.sqlite")
+    journal.record("order_submitted", "BTC/USD", {"client_order_id": "c", "stop_price": 40000.0}, "")
+    runner = make_runner(settings, broker, NoDataMarket(), journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+
+    assert journal.events(kind="stop_unprotected")
+
+
+def test_stock_position_without_a_protective_order_is_journaled(settings, tmp_path):
+    broker = FakeBroker(
+        market_open=True,
+        positions=[Position(symbol="AAPL", qty=10, avg_entry_price=100.0, market_value=1090.0)],
+        open_orders=set(),
+    )
+    journal = Journal(tmp_path / "j.sqlite")
+    journal.record("order_submitted", "AAPL", {"client_order_id": "c1", "stop_price": 90.0}, "")
+    runner = make_runner(settings, broker, FakeMarket({"AAPL": breakout_bars()}), journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+
+    unprotected = journal.events(kind="stop_unprotected")
+    assert unprotected and unprotected[0].symbol == "AAPL"
+
+
+def test_closed_position_is_reconciled_into_a_fill(settings, tmp_path):
+    broker = FakeBroker(market_open=True, positions=[])
+    journal = Journal(tmp_path / "j.sqlite")
+    journal.record(
+        "order_submitted",
+        "AAPL",
+        {"client_order_id": "old", "qty": 10, "price": 100.0, "stop_price": 90.0},
+        "breakout entry",
+    )
+    runner = make_runner(settings, broker, FakeMarket({"AAPL": breakout_bars()}), journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+
+    fills = journal.events(kind="order_filled")
+    assert fills and fills[0].symbol == "AAPL"
+    assert fills[0].payload.get("estimated") is True

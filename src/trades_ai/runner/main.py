@@ -9,6 +9,7 @@ from trades_ai.backtest.engine import run_backtest
 from trades_ai.backtest.metrics import is_enabled
 from trades_ai.config import load_settings
 from trades_ai.data.market import MarketData
+from trades_ai.journal.trade_log import Journal
 from trades_ai.strategies.breakout import BreakoutStrategy
 from trades_ai.strategies.crypto_momentum import CryptoMomentumStrategy
 from trades_ai.strategies.pullback import PullbackStrategy
@@ -87,54 +88,46 @@ def _cmd_run(args: argparse.Namespace, settings) -> int:
 
 def _cmd_report(args: argparse.Namespace, settings) -> int:
     from trades_ai.broker.alpaca import Broker
-    from trades_ai.journal.trade_log import Journal
     from trades_ai.report.daily import build_daily_report, write_report
 
     day = args.date or __import__("datetime").date.today().isoformat()
     journal = Journal()
     try:
         broker = Broker(settings)
-    except Exception:
-        broker = _OfflineBroker(settings.equity)
+        text = build_daily_report(journal, broker, day)
+    except Exception as exc:
+        # Never invent equity or a flat book: say the broker is unreachable.
+        text = build_daily_report(journal, None, day, broker_error=f"{type(exc).__name__}: {exc}")
 
-    text = build_daily_report(journal, broker, day)
     path = write_report(text, date=day)
     print(f"report written: {path}")
     return 0
 
 
-class _OfflineBroker:
-    """Fallback so a report can still be written when the broker is unreachable."""
-
-    def __init__(self, equity: float) -> None:
-        self._equity = equity
-
-    def account_equity(self) -> float:
-        return self._equity
-
-    def positions(self):
-        return []
-
-
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="trades-ai", description="Trading bot CLI")
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument("--config", default=None, help="path to settings.yaml")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    bt = sub.add_parser("backtest", help="Replay a strategy over history")
+    bt = sub.add_parser("backtest", help="Replay a strategy over history", parents=[shared])
     bt.add_argument("--strategy", required=True, choices=sorted(STRATEGIES))
     bt.add_argument("--symbol", required=True)
     bt.add_argument("--years", type=float, default=3.0)
-    bt.add_argument("--config", default=None)
 
-    run = sub.add_parser("run", help="Run one cycle or loop")
+    run = sub.add_parser("run", help="Run one cycle or loop", parents=[shared])
     run.add_argument("--once", action="store_true")
     run.add_argument("--dry-run", action="store_true")
 
-    rep = sub.add_parser("report", help="Write the daily report")
+    rep = sub.add_parser("report", help="Write the daily report", parents=[shared])
     rep.add_argument("--date", default=None)
 
-    args = parser.parse_args(argv)
-    settings = load_settings(args.config)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    settings = load_settings(getattr(args, "config", None))
 
     if args.command == "backtest":
         return _cmd_backtest(args, settings)

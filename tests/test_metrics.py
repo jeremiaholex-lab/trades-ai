@@ -93,3 +93,9 @@ def test_is_enabled_requires_positive_expectancy_and_bounded_drawdown():
 
     edge = compute_metrics([make_trade(10, 0.01)], curve_ok, 100000.0)
     assert is_enabled(edge) is True
+
+def test_drawdown_survives_a_zero_equity_point():
+    curve = pd.Series([0.0, 100000.0], index=pd.date_range("2026-01-01", periods=2, tz="UTC"))
+    m = compute_metrics([make_trade(100, 1.0)], curve, 0.0)
+    assert m.max_drawdown_pct >= 0.0
+    assert m.max_drawdown_pct == m.max_drawdown_pct  # not NaN

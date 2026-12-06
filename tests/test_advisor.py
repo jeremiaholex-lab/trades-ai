@@ -156,3 +156,14 @@ def test_news_feed_parses_rss_titles(settings, monkeypatch):
     headlines = NewsFeed(settings).headlines("AAPL", limit=5)
 
     assert headlines == ["Apple beats estimates", "Apple announces buyback"]
+
+def test_a_string_false_is_not_treated_as_true(settings_with_llm):
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"allow": "false", "reason": "halted", "tags": ["legal"]}'}}]},
+        )
+
+    advisor = Advisor(settings_with_llm, transport=httpx.MockTransport(handler))
+
+    assert advisor.review("AAPL", ["a quiet trading day"], "breakout").allow is False

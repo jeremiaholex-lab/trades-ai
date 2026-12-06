@@ -27,8 +27,10 @@ EVENT_KINDS = (
     "veto",
     "risk_reject",
     "order_submitted",
+    "order_failed",
     "order_filled",
     "stop_exit",
+    "stop_unprotected",
     "error",
     "report",
 )
@@ -73,7 +75,9 @@ class Journal:
             ) from exc
         return int(cur.lastrowid)
 
-    def events(self, since: str | None = None, kind: str | None = None) -> list[Event]:
+    def events(
+        self, since: str | None = None, kind: str | None = None, on_date: str | None = None
+    ) -> list[Event]:
         query = "SELECT id, ts, kind, symbol, payload, reason FROM events"
         clauses = []
         params: list = []
@@ -83,6 +87,10 @@ class Journal:
         if kind is not None:
             clauses.append("kind = ?")
             params.append(kind)
+        if on_date is not None:
+            # ts is an ISO-8601 UTC timestamp, so a prefix match is the day.
+            clauses.append("ts LIKE ?")
+            params.append(f"{on_date}%")
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY id ASC"

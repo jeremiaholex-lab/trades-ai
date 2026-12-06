@@ -99,3 +99,39 @@ def test_risk_scales_with_configured_percentage(settings):
     settings.risk_per_trade_pct = 2.0
     d = RiskManager(settings).size("AAPL", 100.0, 90.0, 100000, 0, 0.0, set())
     assert d.qty == 200
+
+# --- review fixes -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "price,stop",
+    [
+        (float("nan"), 90.0),
+        (100.0, float("nan")),
+        (float("inf"), 90.0),
+        (100.0, float("-inf")),
+    ],
+)
+def test_rejects_non_finite_numbers(settings, price, stop):
+    d = RiskManager(settings).size("AAPL", price, stop, 100000, 0, 0.0, set())
+    assert d.allowed is False
+    assert "finite" in d.reason.lower() or "invalid" in d.reason.lower()
+
+
+def test_daily_halt_fails_closed_on_nan():
+    settings = Settings(mode="paper", equity=100000.0, daily_loss_limit_pct=3.0)
+    rm = RiskManager(settings)
+    assert rm.daily_halt(float("nan"), 100000) is True
+    assert rm.daily_halt(0.0, float("nan")) is True
+
+
+def test_notional_is_capped_by_available_cash(settings):
+    # A 1% stop sizes to 100% of equity; with only 50000 of cash, cap it there.
+    d = RiskManager(settings).size("AAPL", 100.0, 99.0, 100000, 0, 0.0, set(), cash=50000)
+    assert d.allowed is True
+    assert d.qty * 100.0 <= 50000.0
+
+
+def test_zero_cash_is_a_rejection(settings):
+    d = RiskManager(settings).size("AAPL", 100.0, 90.0, 100000, 0, 0.0, set(), cash=0.0)
+    assert d.allowed is False

@@ -71,3 +71,10 @@ def test_journal_survives_reopen(tmp_path):
     reopened = Journal(path)
 
     assert len(reopened.events()) == 1
+
+def test_events_can_be_filtered_to_a_single_day(journal):
+    today = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).date().isoformat()
+    journal.record("signal", "AAPL", {}, "")
+
+    assert len(journal.events(on_date=today)) == 1
+    assert journal.events(on_date="1999-01-01") == []

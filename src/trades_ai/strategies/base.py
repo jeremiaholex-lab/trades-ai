@@ -14,6 +14,8 @@ class Strategy(Protocol):
     entries(bars) -> boolean Series aligned to bars.index; True on the bar whose
     close triggers an entry (the fill happens at the next bar's open).
     stop_price(bars, i) -> the protective stop for an entry signalled at bar i.
+    exits(bars) -> boolean Series; True on a closed bar where the move is over and
+    the position should be closed at the next open.
     """
 
     name: str
@@ -21,6 +23,8 @@ class Strategy(Protocol):
     def entries(self, bars: pd.DataFrame) -> pd.Series: ...
 
     def stop_price(self, bars: pd.DataFrame, i: int) -> float: ...
+
+    def exits(self, bars: pd.DataFrame) -> pd.Series: ...
 
 
 def atr(bars: pd.DataFrame, period: int = 14) -> pd.Series:

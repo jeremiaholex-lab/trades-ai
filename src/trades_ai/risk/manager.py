@@ -5,6 +5,7 @@ Fails closed. If a limit is unclear, the trade does not happen.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from trades_ai.config import Settings
@@ -27,7 +28,12 @@ class RiskManager:
         self.settings = settings
 
     def daily_halt(self, day_pnl: float, equity: float) -> bool:
-        """True when today's loss has reached the daily limit: no new entries."""
+        """True when today's loss has reached the daily limit: no new entries.
+
+        Fails closed: an unmeasurable P&L (NaN/inf) counts as a halt.
+        """
+        if not (math.isfinite(day_pnl) and math.isfinite(equity)):
+            return True
         if equity <= 0:
             return True
         limit = -abs(self.settings.daily_loss_limit_pct) / 100.0 * equity
@@ -42,9 +48,16 @@ class RiskManager:
         open_positions: int,
         day_pnl: float,
         held_symbols: set[str],
+        cash: float | None = None,
     ) -> RiskDecision:
         def reject(reason: str) -> RiskDecision:
             return RiskDecision(allowed=False, qty=None, stop_price=stop_price, reason=reason)
+
+        if not all(math.isfinite(x) for x in (price, stop_price, equity, day_pnl)):
+            return reject(
+                f"invalid numbers: price={price!r} stop={stop_price!r} "
+                f"equity={equity!r} day_pnl={day_pnl!r}"
+            )
 
         if self.daily_halt(day_pnl, equity):
             return reject(
@@ -82,14 +95,20 @@ class RiskManager:
             )
 
         notional = qty * price
-        if notional > equity:
+        budget = min(equity, cash) if cash is not None else equity
+        if budget <= 0:
+            return reject(f"no cash available ({budget:.2f})")
+        if notional > budget:
             qty = (
-                round(equity / price, CRYPTO_QTY_DECIMALS)
+                round(budget / price, CRYPTO_QTY_DECIMALS)
                 if is_crypto
-                else float(int(equity / price))
+                else float(int(budget / price))
             )
             if qty <= 0:
-                return reject("notional exceeds equity after sizing")
+                return reject(
+                    f"size rounds to zero at {budget:.2f} available cash "
+                    f"({price:.2f} per unit)"
+                )
 
         return RiskDecision(
             allowed=True,

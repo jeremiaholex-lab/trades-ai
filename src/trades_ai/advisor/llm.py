@@ -43,6 +43,29 @@ class Advice:
     tags: list[str] = field(default_factory=list)
 
 
+def _as_bool(value) -> bool:
+    """A model that answers "false" must mean no, not truthy-string yes."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "yes", "1", "allow")
+    return bool(value)
+
+
+def summarize_events(events) -> str:
+    """One deterministic paragraph describing a pile of journal events."""
+    from collections import Counter
+
+    kinds = Counter(e.kind for e in events)
+    if not kinds:
+        return "No activity to summarize."
+    parts = [f"{count} {kind}" for kind, count in sorted(kinds.items())]
+    vetoes = [e for e in events if e.kind == "veto"]
+    summary = "Activity: " + ", ".join(parts) + "."
+    if vetoes:
+        sample = "; ".join(f"{e.symbol}: {e.reason}" for e in vetoes[:3])
+        summary += f" Advisor vetoes: {sample}."
+    return summary
+
+
 class Advisor:
     def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None, timeout: float = 8.0) -> None:
         self.settings = settings
@@ -68,18 +91,7 @@ class Advisor:
 
     def summarize(self, events) -> str:
         """One paragraph for the daily report. Deterministic, no model needed."""
-        from collections import Counter
-
-        kinds = Counter(e.kind for e in events)
-        if not kinds:
-            return "No activity to summarize."
-        parts = [f"{count} {kind}" for kind, count in sorted(kinds.items())]
-        vetoes = [e for e in events if e.kind == "veto"]
-        summary = "Activity: " + ", ".join(parts) + "."
-        if vetoes:
-            sample = "; ".join(f"{e.symbol}: {e.reason}" for e in vetoes[:3])
-            summary += f" Advisor vetoes: {sample}."
-        return summary
+        return summarize_events(events)
 
     # --- internals -----------------------------------------------------
 
@@ -118,7 +130,7 @@ class Advisor:
                 content = response.json()["choices"][0]["message"]["content"]
             parsed = json.loads(content)
             return Advice(
-                allow=bool(parsed["allow"]),
+                allow=_as_bool(parsed.get("allow")),
                 reason=str(parsed.get("reason", "")),
                 tags=[str(t) for t in parsed.get("tags", [])],
             )

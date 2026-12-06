@@ -97,10 +97,60 @@ def test_pnl_and_r_multiple_on_a_winning_trade(settings):
     result = run_backtest(bars, strategy, settings, "TEST", starting_equity=100000.0)
 
     trade = result.trades[0]
-    # 100000 / 110 = 909.09 shares; exit at the last close 125.
-    assert trade.qty == pytest.approx(100000 / 110)
+    # Live sizing: 1% of 100000 = 1000 risk over 2 per share = 500 shares.
+    # The old "all the cash" sizing would have bought 909 shares.
+    assert trade.qty == pytest.approx(500.0)
     assert trade.pnl == pytest.approx(trade.qty * (125 - 110))
     assert trade.r_multiple == pytest.approx((125 - 110) / 2)
+
+
+def test_risk_sizing_never_exceeds_available_cash(settings):
+    bars = bars_from(
+        [
+            (100, 101, 99, 100),
+            (10, 11, 9, 10),  # fill at 10 with a 9-wide stop -> 111 shares by risk
+            (12, 13, 11, 12),
+        ]
+    )
+    strategy = ScriptedStrategy(entry_bars=[0], stop_distance=9)
+
+    result = run_backtest(bars, strategy, settings, "TEST", starting_equity=1000.0)
+
+    trade = result.trades[0]
+    assert trade.qty * trade.entry_price <= 1000.0
+
+
+def test_stop_that_gaps_through_fills_at_the_open(settings):
+    bars = bars_from(
+        [
+            (100, 101, 99, 100),   # 0 signal
+            (110, 111, 109, 110),  # 1 fill 110, stop 100
+            (80, 82, 78, 79),      # 2 gaps far below the stop
+        ]
+    )
+    strategy = ScriptedStrategy(entry_bars=[0], stop_distance=10)
+
+    result = run_backtest(bars, strategy, settings, "TEST")
+
+    # A real stop order fills at ~80 here, not at the friendly 100.
+    assert result.trades[0].exit_price == pytest.approx(80.0)
+
+
+def test_the_entry_bar_itself_can_stop_you_out(settings):
+    bars = bars_from(
+        [
+            (100, 101, 99, 100),   # 0 signal
+            (110, 111, 95, 96),    # 1 fill 110 then dives through the 100 stop
+            (96, 97, 95, 96),
+        ]
+    )
+    strategy = ScriptedStrategy(entry_bars=[0], stop_distance=10)
+
+    result = run_backtest(bars, strategy, settings, "TEST")
+
+    assert result.trades[0].exit_reason == "stop"
+    assert result.trades[0].exit_ts == bars.index[1]
+    assert result.trades[0].exit_price == pytest.approx(100.0)
 
 
 def test_costs_reduce_pnl(settings):

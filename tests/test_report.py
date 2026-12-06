@@ -80,3 +80,22 @@ def test_empty_journal_still_produces_a_report(tmp_path):
     empty = Journal(tmp_path / "empty.sqlite")
     report = build_daily_report(empty, FakeBroker(), "2026-12-06")
     assert "No trades" in report or "no trades" in report.lower()
+
+def test_report_only_covers_the_named_day(journal, tmp_path):
+    old = Journal(tmp_path / "old.sqlite")
+    old.record("order_submitted", "OLD", {"client_order_id": "x", "qty": 1}, "ancient")
+
+    report = build_daily_report(old, FakeBroker(), "1999-01-01")
+
+    assert "Trades opened: 0" in report
+    assert "OLD" not in report
+
+
+def test_report_says_when_the_broker_is_unreachable(journal):
+    report = build_daily_report(journal, None, "2026-12-06", broker_error="api down")
+
+    assert "BROKER UNREACHABLE" in report
+    assert "api down" in report
+    assert "Flat." not in report
+    # trades still shown: they come from the journal, not the broker
+    assert "AAPL" in report
