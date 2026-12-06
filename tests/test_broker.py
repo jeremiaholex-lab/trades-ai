@@ -157,3 +157,20 @@ def test_missing_keys_produce_a_helpful_error():
     settings = Settings(mode="paper", equity=100000.0)
     with pytest.raises(RuntimeError, match="ALPACA_API_KEY"):
         Broker(settings)
+
+
+def test_stock_exit_is_gtc_so_it_does_not_expire_at_the_close(settings):
+    """A DAY exit submitted near 16:00 expires unfilled, and because the journal
+    already holds its client order id the next cycle would not resend it: the
+    position would keep its risk overnight with no working exit."""
+    client = FakeTradingClient()
+    Broker(settings, client=client).submit_exit("AAPL", 10, "coid-4")
+
+    assert client.submitted[0].time_in_force == TimeInForce.GTC
+
+
+def test_crypto_exit_is_gtc(settings):
+    client = FakeTradingClient()
+    Broker(settings, client=client).submit_exit("BTC/USD", 0.5, "coid-5")
+
+    assert client.submitted[0].time_in_force == TimeInForce.GTC

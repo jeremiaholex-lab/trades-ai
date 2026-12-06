@@ -141,13 +141,20 @@ class Broker:
         return str(order.id)
 
     def submit_exit(self, symbol: str, qty: float, client_order_id: str) -> str:
+        """Close a position. GTC, never DAY.
+
+        A DAY exit submitted near the close expires unfilled at 16:00 and the
+        position keeps its risk overnight, with the journal already holding the
+        client order id so the next cycle would not resend it. GTC keeps the
+        exit working until it actually fills. Alpaca accepts gtc for equities.
+        """
         self._guard_qty(symbol, qty)
 
         order_data = MarketOrderRequest(
             symbol=symbol,
             qty=float(qty),
             side=OrderSide.SELL,
-            time_in_force=TimeInForce.GTC if "/" in symbol else TimeInForce.DAY,
+            time_in_force=TimeInForce.GTC,
             client_order_id=client_order_id,
         )
         order = self.client.submit_order(order_data)
