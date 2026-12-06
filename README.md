@@ -1,5 +1,7 @@
 # trades-ai
 
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue) ![Paper trading](https://img.shields.io/badge/trading-paper-green) ![166 tests passing](https://img.shields.io/badge/tests-166_passing-brightgreen) ![Runs on Fly.io](https://img.shields.io/badge/host-fly.io-purple)
+
 A stock and crypto trading bot for Alpaca. It trades three simple, tested
 strategies under hard risk limits, reads news as a veto filter, and writes you a
 report each morning explaining every decision.
@@ -12,6 +14,41 @@ It is not a profit machine and it does not predict prices. It is a disciplined
 executor: small positions, a stop on every trade, a daily loss limit, and a
 backtest that has to prove positive expectancy before a strategy is allowed to
 run. Expect a slow grind, not a jackpot.
+
+## System at a glance
+
+```mermaid
+flowchart LR
+    Bars["Alpaca bars\n(IEX stocks · crypto)"] --> Strat["Strategies\nbreakout · pullback · crypto_momentum"]
+    News["News headlines"] --> Adv["Advisor\nLLM veto · fails open"]
+    Strat --> Adv
+    Adv --> Risk["Risk\n1% sizing · 3% daily stop · max 5 · fails closed"]
+    Risk -->|pass| Broker["Broker\nOTO+GTC stock stops\nclient-side crypto stops"]
+    Risk -->|reject| Journal
+    Broker --> Journal[("Journal\njournal.sqlite")]
+    Journal --> Report["Morning report"]
+    Journal --> Discord["Discord #trades-alerts"]
+```
+
+One 15-minute cycle, end to end:
+
+```mermaid
+sequenceDiagram
+    participant S as Scheduler (15 min)
+    participant A as Advisor
+    participant R as Risk
+    participant B as Alpaca
+    participant J as Journal
+    participant D as Discord
+    S->>J: heartbeat
+    S->>A: headlines for this signal?
+    A-->>S: veto or pass (fails open)
+    S->>R: size it, check limits
+    R-->>S: pass or risk_reject (fails closed)
+    S->>B: place OTO / market order
+    S->>J: order_submitted / order_failed
+    S->>D: alert on submitted, exited, errors…
+```
 
 ## Measured, on real data
 
@@ -26,6 +63,14 @@ stops able to gap through:
 | pullback | SPY | 20 | 30.0% | -0.06R | 0.85 | 6.9% | -1.2% |
 | crypto_momentum | BTC/USD | 22 | 36.4% | +0.37R | 1.65 | 5.2% | +7.8% |
 | crypto_momentum | ETH/USD | 19 | 36.8% | +0.25R | 1.41 | 6.1% | +4.5% |
+
+```mermaid
+xychart-beta
+    title "3-year backtest: total return % at 1% risk per trade"
+    x-axis ["breakout SPY", "breakout QQQ", "breakout AAPL", "pullback SPY", "momentum BTC", "momentum ETH"]
+    y-axis "return %" -2 --> 8
+    bar [2.9, 2.8, 4.7, -1.2, 7.8, 4.5]
+```
 
 That is ~2-3% a year at 1% risk per trade. Small, real, and gated. `breakout`
 passed on all three symbols and is enabled; `pullback` failed on SPY and stays
@@ -99,6 +144,37 @@ no orders. Use it first, every time.
 5. **Journal.** Every signal, veto, rejection and order is written to
    `journal.sqlite` with a reason. The report is built from that.
 
+## The journal is the product
+
+Every cycle leaves evidence in one SQLite table, and the morning report is
+built from it — not from memory, not from logs:
+
+```mermaid
+erDiagram
+    events {
+        int id PK
+        text ts
+        text kind
+        text symbol
+        text payload
+        text reason
+        text coid UK
+    }
+```
+
+`kind` is one of `signal`, `veto`, `risk_reject`, `order_submitted`,
+`order_failed`, `order_filled`, `stop_exit`, `stop_unprotected`, `heartbeat`,
+`error`, `report`. `coid` (client order id, unique) is what makes a resubmitted
+order impossible: the journal is a constraint, not just a record. A healthy day
+looks like a heartbeat every 15 minutes and zero `error` rows:
+
+```sql
+select kind, count(*) from events group by kind;
+-- heartbeat | 96   (one per 15-minute cycle)
+-- signal    | 3
+-- veto      | 1
+```
+
 ## Risk defaults
 
 | Setting | Default | Meaning |
@@ -110,6 +186,41 @@ no orders. Use it first, every time.
 | Shorting | off | Long only |
 
 On a $100,000 paper account, 1% risk means a losing trade costs at most $1,000.
+
+## Alerts: your phone buzzes when it matters
+
+A Discord channel webhook (`#trades-alerts`) is the whole alert config — one
+URL in a Fly secret, no bot token, nothing in the repo. Only these prefixes
+leave the journal for your phone; market-closed chatter and routine vetoes stay
+quiet:
+
+- `submitted`, `exited` — orders placed and closed
+- `order failed`, `error`, `WARNING`, `halted`, `reconciled` — things that need you
+
+Safety rails: messages are capped at 1900 characters, `allowed_mentions` is
+forced off so a journal reason can never `@everyone`, and a failed send returns
+`False` instead of raising — a dead webhook must never take the bot down.
+
+## Running around the clock
+
+```mermaid
+flowchart TB
+    subgraph Fly ["Fly.io · iad · about $4/mo"]
+        Run["trades-ai run\nshared-cpu-1x / 512MB"]
+        Vol[("trades_data · 1GB\n/data/journal.sqlite")]
+        Run <--> Vol
+    end
+    Run --> Alpaca["Alpaca paper API"]
+    Run --> LLM["LLM advisor API"]
+    Run --> DiscordW["Discord webhook"]
+```
+
+No inbound traffic: the bot only calls out, so there is no public URL and no
+`http_service` block — nothing to attack. The journal lives on a persistent
+volume (survives restarts), and a weekly backup is just `sqlite3 .backup` →
+`fly ssh sftp get` → delete the copy. Restart policy is `on-failure` with 10
+retries: a crash-looping bot should be visible in `fly logs`, not silently
+restarting forever.
 
 ## Known limits (read these)
 
@@ -145,6 +256,7 @@ src/trades_ai/
   journal/           SQLite record of every decision
   runner/            the loop and the CLI
   report/            daily markdown
+  notify/            Discord webhook alerts
 ```
 
 ## Before going live
