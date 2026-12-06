@@ -37,6 +37,11 @@ class Broker:
                 "refusing to trade live: set ALPACA_LIVE_CONFIRM=I_UNDERSTAND to confirm"
             )
         if client is None:
+            if not settings.api_key or not settings.secret_key:
+                raise RuntimeError(
+                    "missing Alpaca keys: put ALPACA_API_KEY and ALPACA_SECRET_KEY "
+                    "in .env (copy .env.example) or the environment"
+                )
             from alpaca.trading.client import TradingClient
 
             client = TradingClient(

@@ -27,3 +27,14 @@ def test_invalid_mode_raises(tmp_path):
     p.write_text("mode: yolo\n")
     with pytest.raises(ConfigError):
         load_settings(p)
+
+def test_settings_load_keys_from_a_dotenv_file(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("ALPACA_API_KEY=abc123\nALPACA_SECRET_KEY=shh\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ALPACA_API_KEY", raising=False)
+    monkeypatch.delenv("ALPACA_SECRET_KEY", raising=False)
+
+    settings = load_settings(tmp_path / "missing.yaml")
+
+    assert settings.api_key == "abc123"
+    assert settings.secret_key == "shh"

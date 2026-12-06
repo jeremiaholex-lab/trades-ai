@@ -93,7 +93,9 @@ def build_daily_report(
     lines.append("")
 
     lines += ["## Unprotected positions", ""]
-    if not unproa:
+    if broker_error is not None:
+        lines.append("Unknown: broker unreachable.")
+    elif not unproa:
         lines.append("None: every position had a working stop.")
     else:
         for e in unproa:

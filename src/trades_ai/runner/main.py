@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from trades_ai.backtest.engine import run_backtest
 from trades_ai.backtest.metrics import is_enabled
@@ -13,6 +14,11 @@ from trades_ai.journal.trade_log import Journal
 from trades_ai.strategies.breakout import BreakoutStrategy
 from trades_ai.strategies.crypto_momentum import CryptoMomentumStrategy
 from trades_ai.strategies.pullback import PullbackStrategy
+
+# The journal holds the record of open stops, so it must not move when you
+# happen to run the command from another directory.
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_JOURNAL = PROJECT_ROOT / "journal.sqlite"
 
 STRATEGIES = {
     "breakout": BreakoutStrategy,
@@ -65,11 +71,17 @@ def _cmd_run(args: argparse.Namespace, settings) -> int:
     from trades_ai.risk.manager import RiskManager
     from trades_ai.runner.scheduler import Runner
 
-    journal = Journal()
+    journal = Journal(DEFAULT_JOURNAL)
+    try:
+        broker = Broker(settings)
+    except (RuntimeError, ValueError) as exc:
+        print(f"cannot run: {exc}", file=sys.stderr)
+        return 2
+
     runner = Runner(
         settings=settings,
         market=MarketData(settings),
-        broker=Broker(settings),
+        broker=broker,
         risk=RiskManager(settings),
         advisor=Advisor(settings),
         journal=journal,
@@ -91,7 +103,7 @@ def _cmd_report(args: argparse.Namespace, settings) -> int:
     from trades_ai.report.daily import build_daily_report, write_report
 
     day = args.date or __import__("datetime").date.today().isoformat()
-    journal = Journal()
+    journal = Journal(DEFAULT_JOURNAL)
     try:
         broker = Broker(settings)
         text = build_daily_report(journal, broker, day)

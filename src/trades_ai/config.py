@@ -88,6 +88,13 @@ def _read_yaml(path: Path) -> dict:
 
 def load_settings(path: Path | str | None = None) -> Settings:
     """Load settings from YAML, applying defaults and environment overrides."""
+    try:  # keys normally live in .env, which is gitignored
+        from dotenv import load_dotenv
+
+        load_dotenv(Path.cwd() / ".env", override=False)
+    except ImportError:  # pragma: no cover - dependency is declared
+        pass
+
     cfg_path = Path(path) if path is not None else Path("config/settings.yaml")
     merged = _deep_merge(DEFAULTS, _read_yaml(cfg_path))
 

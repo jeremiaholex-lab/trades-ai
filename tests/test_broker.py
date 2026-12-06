@@ -150,3 +150,10 @@ def test_available_cash_refuses_to_guess(settings):
     client.get_account = lambda: SimpleNamespace(equity="104321.55", last_equity="103000.00", cash=None)
     with pytest.raises(RuntimeError, match="cash"):
         Broker(settings, client=client).available_cash()
+
+def test_missing_keys_produce_a_helpful_error():
+    from trades_ai.broker.alpaca import Broker
+
+    settings = Settings(mode="paper", equity=100000.0)
+    with pytest.raises(RuntimeError, match="ALPACA_API_KEY"):
+        Broker(settings)

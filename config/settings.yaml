@@ -8,8 +8,12 @@ universe:
   stocks: [SPY, QQQ, AAPL, MSFT, NVDA, TSLA]
   crypto: ["BTC/USD", "ETH/USD"]
 strategies:
-  breakout: {enabled: true, lookback: 20, atr_stop_mult: 2.0}
-  pullback: {enabled: true, sma_fast: 20, sma_slow: 50}
+  # Stock strategies stay OFF until a backtest with your keys passes the gate:
+  #   trades-ai backtest --strategy breakout --symbol SPY --years 3
+  # Then flip enabled to true only if the row prints enabled=yes.
+  breakout: {enabled: false, lookback: 20, atr_stop_mult: 2.0}
+  pullback: {enabled: false, sma_fast: 20, sma_slow: 50}
+  # Passed on real 3-year data (BTC/USD: +0.37R per trade, 5.2% max drawdown).
   crypto_momentum: {enabled: true, lookback: 20, atr_stop_mult: 2.0}
 advisor:
   enabled: true

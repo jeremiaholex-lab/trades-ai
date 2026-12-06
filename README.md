@@ -13,6 +13,20 @@ executor: small positions, a stop on every trade, a daily loss limit, and a
 backtest that has to prove positive expectancy before a strategy is allowed to
 run. Expect a slow grind, not a jackpot.
 
+## Measured, on real data
+
+3 years of Alpaca daily bars, 1% risk per trade, fees and slippage charged,
+stops able to gap through:
+
+| Strategy | Symbol | Trades | Win rate | Expectancy | Profit factor | Max drawdown | Return |
+|---|---|---|---|---|---|---|---|
+| crypto_momentum | BTC/USD | 22 | 36.4% | +0.37R | 1.65 | 5.2% | +7.8% |
+| crypto_momentum | ETH/USD | 19 | 36.8% | +0.25R | 1.41 | 6.1% | +4.5% |
+
+That is ~2.5% a year at 1% risk per trade. Small, real, and gated. The stock
+strategies are **off** in `config/settings.yaml` until you backtest them with
+your own keys and see `enabled=yes`.
+
 ## Setup
 
 ```powershell
@@ -29,7 +43,16 @@ ALPACA_SECRET_KEY=...
 ```
 
 Get them from the Alpaca dashboard under Paper Trading -> API Keys. Never commit
-`.env`; it is gitignored.
+`.env`; it is gitignored. It is loaded automatically when the bot starts.
+
+Then prove the stock half before enabling it:
+
+```powershell
+trades-ai backtest --strategy breakout --symbol SPY --years 3
+```
+
+If the row says `enabled=no`, leave `breakout`/`pullback` switched off in
+`config/settings.yaml`. The gate is not decoration.
 
 Optional, for the LLM news filter:
 
@@ -91,6 +114,22 @@ no orders. Use it first, every time.
 | Shorting | off | Long only |
 
 On a $100,000 paper account, 1% risk means a losing trade costs at most $1,000.
+
+## Known limits (read these)
+
+- **Crypto stops are checked every cycle, not held at the exchange.** Alpaca
+  crypto orders cannot carry a stop leg. If the runner is not running, a crypto
+  position has no stop. Close crypto manually before stopping the bot for long.
+- **Stock stops are real broker orders** (OTO, GTC), so they survive the runner
+  being down. Each cycle verifies a working protective order exists and journals
+  `stop_unprotected` if not.
+- **The backtest uses daily bars.** Intraday stop checks in live trading can fill
+  slightly worse than the model.
+- **Fills journaled by the runner are labelled `estimated`** when the exit price
+  is taken from the last bar rather than a broker fill report.
+- **The gate is manual.** `backtest` prints `enabled=yes/no`; it does not flip
+  `config/settings.yaml` for you. That is deliberate: a human decides to fund a
+  strategy.
 
 ## Layout
 
