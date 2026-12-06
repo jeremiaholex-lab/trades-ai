@@ -486,3 +486,125 @@ def test_exit_signal_is_not_repeated_while_the_sell_is_pending(settings, tmp_pat
     runner.cycle(datetime(2026, 12, 6, 15, 15, tzinfo=timezone.utc))
 
     assert len(broker.exits) == 1
+
+# --- heartbeat and alerts ---------------------------------------------------
+
+
+class FakeNotifier:
+    enabled = True
+
+    def __init__(self, explode=False):
+        self.sent = []
+        self.explode = explode
+
+    def should_notify(self, actions):
+        return any(a.startswith(("submitted", "exited", "WARNING", "error", "halted")) for a in actions)
+
+    def format_cycle(self, actions, when):
+        return f"{when}: " + " | ".join(actions)
+
+    def send(self, text):
+        if self.explode:
+            raise RuntimeError("telegram down")
+        self.sent.append(text)
+        return True
+
+
+def make_runner_with_notifier(settings, broker, market, journal, notifier):
+    from trades_ai.risk.manager import RiskManager
+
+    return Runner(
+        settings=settings,
+        market=market,
+        broker=broker,
+        risk=RiskManager(settings),
+        advisor=AlwaysAllowAdvisor(),
+        journal=journal,
+        notifier=notifier,
+    )
+
+
+def test_every_cycle_leaves_a_heartbeat(settings, tmp_path):
+    broker = FakeBroker(market_open=False)
+    journal = Journal(tmp_path / "j.sqlite")
+    runner = make_runner(settings, broker, FakeMarket({"BTC/USD": flat_bars()}), journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+
+    beats = journal.events(kind="heartbeat")
+    assert len(beats) == 1
+    assert beats[0].reason
+
+
+def test_a_trade_sends_an_alert(settings, tmp_path):
+    broker = FakeBroker(market_open=True)
+    journal = Journal(tmp_path / "j.sqlite")
+    notifier = FakeNotifier()
+    runner = make_runner_with_notifier(settings, broker, FakeMarket({"AAPL": breakout_bars()}), journal, notifier)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+
+    assert len(notifier.sent) == 1
+    assert "submitted AAPL" in notifier.sent[0]
+
+
+def test_a_quiet_cycle_does_not_buzz_you(settings, tmp_path):
+    broker = FakeBroker(market_open=False)
+    journal = Journal(tmp_path / "j.sqlite")
+    notifier = FakeNotifier()
+    runner = make_runner_with_notifier(settings, broker, FakeMarket({"BTC/USD": flat_bars()}), journal, notifier)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+
+    assert notifier.sent == []
+
+
+def test_a_broken_notifier_never_breaks_the_cycle(settings, tmp_path):
+    broker = FakeBroker(market_open=True)
+    journal = Journal(tmp_path / "j.sqlite")
+    notifier = FakeNotifier(explode=True)
+    runner = make_runner_with_notifier(settings, broker, FakeMarket({"AAPL": breakout_bars()}), journal, notifier)
+
+    actions = runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+
+    assert broker.submitted
+    assert any(a.startswith("submitted") for a in actions)
+    assert journal.events(kind="error"), "a failing alert should be journaled"
+
+
+def test_dry_run_never_alerts(settings, tmp_path):
+    broker = FakeBroker(market_open=True)
+    journal = Journal(tmp_path / "j.sqlite")
+    notifier = FakeNotifier()
+    runner = make_runner_with_notifier(settings, broker, FakeMarket({"AAPL": breakout_bars()}), journal, notifier)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc), dry_run=True)
+
+    assert notifier.sent == []
+
+
+def test_a_dry_run_never_burns_the_real_exit_order_id(settings, tmp_path):
+    """The bug this guards: a dry run journaled the real -stop client order id,
+    so the next real cycle skipped the exit and left the position unprotected."""
+    broker = FakeBroker(
+        market_open=False,
+        positions=[Position(symbol="BTC/USD", qty=0.5, avg_entry_price=50000.0, market_value=24000.0)],
+    )
+    market = FakeMarket({"BTC/USD": flat_bars()})
+    journal = Journal(tmp_path / "j.sqlite")
+    journal.record(
+        "order_submitted",
+        "BTC/USD",
+        {"client_order_id": "c1", "qty": 0.5, "price": 50000.0, "stop_price": 101.0, "strategy": "crypto_momentum"},
+        "seed",
+    )
+    runner = make_runner(settings, broker, market, journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc), dry_run=True)
+
+    assert broker.exits == [], "a dry run must not submit an exit"
+    assert not journal.has_client_order_id("c1-stop"), "the real exit id must stay unused"
+
+    runner.cycle(datetime(2026, 12, 6, 15, 15, tzinfo=timezone.utc))
+
+    assert len(broker.exits) == 1, "the real cycle must still be able to exit"

@@ -28,18 +28,48 @@ LOOKBACK_BARS = 120  # calendar days of history handed to the strategies
 
 
 class Runner:
-    def __init__(self, settings: Settings, market, broker, risk, advisor, journal) -> None:
+    def __init__(self, settings: Settings, market, broker, risk, advisor, journal, notifier=None) -> None:
         self.settings = settings
         self.market = market
         self.broker = broker
         self.risk = risk
         self.advisor = advisor
         self.journal = journal
+        self.notifier = notifier
 
     # --- public API ----------------------------------------------------
 
     def cycle(self, now: datetime | None = None, dry_run: bool = False) -> list[str]:
+        """One full pass. Always leaves a heartbeat, even when it bails early:
+        a silent runner is indistinguishable from a dead one."""
         now = now or datetime.now(timezone.utc)
+        actions = self._run_cycle(now, dry_run)
+        self._heartbeat(now, actions, dry_run)
+        return actions
+
+    def _heartbeat(self, now: datetime, actions: list[str], dry_run: bool) -> None:
+        """Journal that the cycle ran, then buzz the phone if anything mattered.
+
+        A dry run journals its heartbeat but never alerts: a rehearsal must not
+        look like a trade on your phone.
+        """
+        reason = "dry run: cycle complete" if dry_run else "cycle complete"
+        self.journal.record("heartbeat", "-", {"actions": len(actions), "dry_run": dry_run}, reason)
+
+        if dry_run or self.notifier is None:
+            return
+        try:
+            if not self.notifier.should_notify(actions):
+                return
+            text = self.notifier.format_cycle(actions, now.strftime("%Y-%m-%d %H:%M UTC"))
+            if text:
+                self.notifier.send(text)
+        except Exception as exc:
+            # An alert that fails must never take the cycle down with it, but it
+            # must not vanish either.
+            self._error("-", exc, "could not send the cycle alert")
+
+    def _run_cycle(self, now: datetime, dry_run: bool) -> list[str]:
         actions: list[str] = []
         self._exited_this_cycle = set()
 
@@ -296,7 +326,7 @@ class Runner:
             coid = self._exit_coid(position.symbol, entry, "stop")
             if self.journal.has_client_order_id(coid):
                 continue
-            self._journal_exit_order(position, coid, f"stop exit: price {price} at or below stop {stop}")
+            self._journal_exit_order(position, coid, f"stop exit: price {price} at or below stop {stop}", dry_run)
             try:
                 if not dry_run:
                     self.broker.submit_exit(position.symbol, position.qty, coid)
@@ -362,7 +392,7 @@ class Runner:
             coid = self._exit_coid(position.symbol, entry, "exit")
             if self.journal.has_client_order_id(coid):
                 continue
-            self._journal_exit_order(position, coid, f"{name} exit signal")
+            self._journal_exit_order(position, coid, f"{name} exit signal", dry_run)
             try:
                 if not dry_run:
                     self.broker.submit_exit(position.symbol, position.qty, coid)
@@ -403,12 +433,22 @@ class Runner:
             )
             actions.append(f"reconciled {symbol}: position closed at broker")
 
-    def _journal_exit_order(self, position, coid: str, reason: str) -> None:
-        """Register the exit's client order id so it can never be sent twice."""
+    def _journal_exit_order(self, position, coid: str, reason: str, dry_run: bool = False) -> None:
+        """Register the exit's client order id so it can never be sent twice.
+
+        A dry run must journal under a DRYRUN- id, exactly like an entry: the
+        real id is the dedup key, so recording it here would make the next real
+        cycle skip the exit and leave the position unprotected.
+        """
         self.journal.record(
             "order_submitted",
             position.symbol,
-            {"client_order_id": coid, "qty": position.qty, "exit": True},
+            {
+                "client_order_id": f"DRYRUN-{coid}" if dry_run else coid,
+                "qty": position.qty,
+                "exit": True,
+                "dry_run": dry_run,
+            },
             reason,
         )
 
