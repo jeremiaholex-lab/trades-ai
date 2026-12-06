@@ -1,0 +1,88 @@
+"""Command line entry point: backtest, run, report."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from trades_ai.backtest.engine import run_backtest
+from trades_ai.backtest.metrics import is_enabled
+from trades_ai.config import load_settings
+from trades_ai.data.market import MarketData
+from trades_ai.strategies.breakout import BreakoutStrategy
+from trades_ai.strategies.crypto_momentum import CryptoMomentumStrategy
+from trades_ai.strategies.pullback import PullbackStrategy
+
+STRATEGIES = {
+    "breakout": BreakoutStrategy,
+    "pullback": PullbackStrategy,
+    "crypto_momentum": CryptoMomentumStrategy,
+}
+
+
+def build_strategy(name: str, settings):
+    cls = STRATEGIES[name]
+    cfg = settings.strategy_config(name)
+    kwargs = {
+        key: value
+        for key, value in cfg.items()
+        if key != "enabled" and key in _accepted_kwargs(cls)
+    }
+    return cls(**kwargs)
+
+
+def _accepted_kwargs(cls) -> set[str]:
+    return set(getattr(cls.__init__, "__code__").co_varnames[1:])  # type: ignore[union-attr]
+
+
+def _cmd_backtest(args: argparse.Namespace, settings) -> int:
+    if args.strategy not in STRATEGIES:
+        raise SystemExit(f"unknown strategy: {args.strategy} (choose from {', '.join(STRATEGIES)})")
+
+    strategy = build_strategy(args.strategy, settings)
+    market = MarketData(settings)
+    bars = market.bars(args.symbol, lookback_days=int(args.years * 365))
+
+    result = run_backtest(bars, strategy, settings, args.symbol)
+    m = result.metrics
+    enabled = is_enabled(m)
+
+    print("strategy   symbol  trades  win_rate  expectancy_R  profit_factor  max_dd%  return%  enabled")
+    print(
+        f"{strategy.name:<10} {args.symbol:<7} {m.trades:>6}  "
+        f"{m.win_rate:>8.1%}  {m.expectancy_r:>12.3f}  {m.profit_factor:>13.2f}  "
+        f"{m.max_drawdown_pct:>7.2f}  {m.total_return_pct:>7.2f}  "
+        f"enabled={'yes' if enabled else 'no'}"
+    )
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="trades-ai", description="Trading bot CLI")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    bt = sub.add_parser("backtest", help="Replay a strategy over history")
+    bt.add_argument("--strategy", required=True, choices=sorted(STRATEGIES))
+    bt.add_argument("--symbol", required=True)
+    bt.add_argument("--years", type=float, default=3.0)
+    bt.add_argument("--config", default=None)
+
+    run = sub.add_parser("run", help="Run one cycle or loop")
+    run.add_argument("--once", action="store_true")
+    run.add_argument("--dry-run", action="store_true")
+
+    rep = sub.add_parser("report", help="Write the daily report")
+    rep.add_argument("--date", default=None)
+
+    args = parser.parse_args(argv)
+    settings = load_settings(args.config)
+
+    if args.command == "backtest":
+        return _cmd_backtest(args, settings)
+
+    print(f"'{args.command}' is not wired up yet", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
