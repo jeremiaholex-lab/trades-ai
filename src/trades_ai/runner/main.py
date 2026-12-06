@@ -85,6 +85,37 @@ def _cmd_run(args: argparse.Namespace, settings) -> int:
     return 0
 
 
+def _cmd_report(args: argparse.Namespace, settings) -> int:
+    from trades_ai.broker.alpaca import Broker
+    from trades_ai.journal.trade_log import Journal
+    from trades_ai.report.daily import build_daily_report, write_report
+
+    day = args.date or __import__("datetime").date.today().isoformat()
+    journal = Journal()
+    try:
+        broker = Broker(settings)
+    except Exception:
+        broker = _OfflineBroker(settings.equity)
+
+    text = build_daily_report(journal, broker, day)
+    path = write_report(text, date=day)
+    print(f"report written: {path}")
+    return 0
+
+
+class _OfflineBroker:
+    """Fallback so a report can still be written when the broker is unreachable."""
+
+    def __init__(self, equity: float) -> None:
+        self._equity = equity
+
+    def account_equity(self) -> float:
+        return self._equity
+
+    def positions(self):
+        return []
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="trades-ai", description="Trading bot CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -111,8 +142,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "run":
         return _cmd_run(args, settings)
 
-    print(f"'{args.command}' is not wired up yet", file=sys.stderr)
-    return 1
+    if args.command == "report":
+        return _cmd_report(args, settings)
 
 
 if __name__ == "__main__":  # pragma: no cover

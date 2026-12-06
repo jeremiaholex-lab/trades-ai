@@ -57,7 +57,9 @@ class Journal:
 
     def record(self, kind: str, symbol: str, payload: dict | None = None, reason: str = "") -> int:
         payload = payload or {}
-        coid = payload.get("client_order_id")
+        # The unique client-order-id guard applies only to submissions: a fill or
+        # an exit legitimately references the same id.
+        coid = payload.get("client_order_id") if kind == "order_submitted" else None
         ts = datetime.now(timezone.utc).isoformat()
         try:
             cur = self._conn.execute(
