@@ -42,7 +42,8 @@ Every line must be true before `mode: live` is set in `config/settings.yaml`.
 ## Kill switch
 
 Stop the process. That is the kill switch: no process, no new orders. Open
-positions keep their stops (stocks hold their bracket legs at the broker; crypto
+positions keep their stops (stocks hold a GTC OTO stop leg at the broker, and the
+runner journals `stop_unprotected` if it ever finds one missing; crypto
 stops need the runner alive, so close crypto positions manually before stopping
 for an extended period).
 

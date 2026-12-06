@@ -97,7 +97,8 @@ no orders. Use it first, every time.
 3. **Risk.** Position size must put no more than 1% of equity at risk, the stop
    must be below entry, the daily loss limit must not be hit, and there must be
    room for another position. Risk fails closed: any doubt means no.
-4. **Order.** Stocks get a bracket order with a stop-loss leg. Crypto has no
+4. **Order.** Stocks get an OTO order (buy, then a GTC stop-loss leg at the
+   broker, so the stop survives the close and the runner being down). Crypto has no
    exchange stop on Alpaca, so the runner checks the stop every cycle and exits
    client-side.
 5. **Journal.** Every signal, veto, rejection and order is written to
