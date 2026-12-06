@@ -1,0 +1,21 @@
+mode: paper
+equity: 100000
+risk:
+  risk_per_trade_pct: 1.0
+  daily_loss_limit_pct: 3.0
+  max_positions: 5
+universe:
+  stocks: [SPY, QQQ, AAPL, MSFT, NVDA, TSLA]
+  crypto: ["BTC/USD", "ETH/USD"]
+strategies:
+  breakout: {enabled: true, lookback: 20, atr_stop_mult: 2.0}
+  pullback: {enabled: true, sma_fast: 20, sma_slow: 50}
+  crypto_momentum: {enabled: true, lookback: 20, atr_stop_mult: 2.0}
+advisor:
+  enabled: true
+costs:
+  slippage_bps: 5
+  crypto_fee_bps: 10
+schedule:
+  crypto_interval_minutes: 15
+  stock_interval_minutes: 15
