@@ -54,7 +54,9 @@ def summarize_events(events) -> str:
     """One deterministic paragraph describing a pile of journal events."""
     from collections import Counter
 
-    kinds = Counter(e.kind for e in events)
+    # Heartbeats are liveness, not activity: counting them would bury the signal
+    # in a report that is supposed to explain decisions.
+    kinds = Counter(e.kind for e in events if e.kind != "heartbeat")
     if not kinds:
         return "No activity to summarize."
     parts = [f"{count} {kind}" for kind, count in sorted(kinds.items())]

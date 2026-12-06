@@ -1,0 +1,33 @@
+# Fly.io config for trades-ai.
+#
+# Cost note: a shared-cpu-1x/512MB machine is $3.69/mo and a 1GB volume is
+# $0.15/mo, so ~$3.86 total, which sits under the $5 monthly allowance.
+# Do not add a second machine or a Managed Postgres without redoing that math:
+# crossing $5 flips the org to Pay As You Go and bills the whole month.
+
+app = "trades-ai"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  JOURNAL_PATH = "/data/journal.sqlite"
+  PYTHONUNBUFFERED = "1"
+
+# No inbound traffic: this bot only makes outbound calls to Alpaca, the news
+# feed and Telegram. Skipping the http_service block means no public URL and
+# nothing to attack, which is the right default for a trading bot.
+[mounts]
+  source = "trades_data"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+
+# Restart the loop if it ever dies, but do not thrash: a crash-looping bot
+# should be visible in `fly logs`, not silently restarting forever.
+[[restart]]
+  policy = "on-failure"
+  retries = 10

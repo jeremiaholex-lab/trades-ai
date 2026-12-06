@@ -55,6 +55,8 @@ class Settings:
     llm_base_url: str = ""
     llm_api_key: str = ""
     llm_model: str = ""
+    telegram_token: str = ""
+    telegram_chat_id: str = ""
 
     def strategy_config(self, name: str) -> dict:
         """Return the config dict for one strategy, or {} when absent."""
@@ -129,6 +131,8 @@ def load_settings(path: Path | str | None = None) -> Settings:
         llm_base_url=os.environ.get("LLM_BASE_URL", ""),
         llm_api_key=os.environ.get("LLM_API_KEY", ""),
         llm_model=os.environ.get("LLM_MODEL", ""),
+        telegram_token=os.environ.get("TELEGRAM_BOT_TOKEN", ""),
+        telegram_chat_id=os.environ.get("TELEGRAM_CHAT_ID", ""),
     )
     return settings
 

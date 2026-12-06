@@ -31,6 +31,7 @@ EVENT_KINDS = (
     "order_filled",
     "stop_exit",
     "stop_unprotected",
+    "heartbeat",
     "error",
     "report",
 )

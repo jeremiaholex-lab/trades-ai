@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -19,6 +20,20 @@ from trades_ai.strategies.pullback import PullbackStrategy
 # happen to run the command from another directory.
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_JOURNAL = PROJECT_ROOT / "journal.sqlite"
+
+
+def journal_path() -> Path:
+    """Where the journal lives.
+
+    JOURNAL_PATH overrides the default so a container can point it at a mounted
+    volume. Without this the journal sits in the image's writable layer, and a
+    redeploy silently erases the stop book and the order-dedup history.
+    """
+    override = os.environ.get("JOURNAL_PATH", "").strip()
+    if override:
+        return Path(override)
+    return DEFAULT_JOURNAL
+
 
 STRATEGIES = {
     "breakout": BreakoutStrategy,
@@ -68,15 +83,20 @@ def _cmd_run(args: argparse.Namespace, settings) -> int:
     from trades_ai.advisor.llm import Advisor
     from trades_ai.broker.alpaca import Broker
     from trades_ai.journal.trade_log import Journal
+    from trades_ai.notify.telegram import TelegramNotifier
     from trades_ai.risk.manager import RiskManager
     from trades_ai.runner.scheduler import Runner
 
-    journal = Journal(DEFAULT_JOURNAL)
+    journal = Journal(journal_path())
     try:
         broker = Broker(settings)
     except (RuntimeError, ValueError) as exc:
         print(f"cannot run: {exc}", file=sys.stderr)
         return 2
+
+    notifier = TelegramNotifier(settings)
+    if not notifier.enabled:
+        print("alerts off: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to get cycle alerts")
 
     runner = Runner(
         settings=settings,
@@ -85,6 +105,7 @@ def _cmd_run(args: argparse.Namespace, settings) -> int:
         risk=RiskManager(settings),
         advisor=Advisor(settings),
         journal=journal,
+        notifier=notifier,
     )
 
     if args.once:
@@ -103,7 +124,7 @@ def _cmd_report(args: argparse.Namespace, settings) -> int:
     from trades_ai.report.daily import build_daily_report, write_report
 
     day = args.date or __import__("datetime").date.today().isoformat()
-    journal = Journal(DEFAULT_JOURNAL)
+    journal = Journal(journal_path())
     try:
         broker = Broker(settings)
         text = build_daily_report(journal, broker, day)
