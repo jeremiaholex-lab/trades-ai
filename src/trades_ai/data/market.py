@@ -48,16 +48,23 @@ class MarketData:
     def bars(
         self,
         symbol: str,
-        timeframe: str = "1Day",
+        timeframe: str | None = None,
         lookback_days: int = 365,
     ) -> pd.DataFrame:
-        """Return OHLCV bars for symbol, oldest first, with a UTC DatetimeIndex."""
+        """Return OHLCV bars for symbol, oldest first, with a UTC DatetimeIndex.
+
+        `timeframe` defaults to `schedule.timeframe` in settings, then to 1Day.
+        Whatever is resolved here is what is fetched AND what names the cache
+        file: a cache key that disagrees with the data inside it will hand you
+        daily bars for an hourly request.
+        """
+        resolved = self._resolve_timeframe(timeframe)
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=lookback_days)
         # Lookback is part of the cache key: a wider request must not be served a
         # narrower cache, and the same request should not refetch.
         cache_file = self.cache_dir / (
-            f"{_safe_name(symbol)}_{timeframe}_{lookback_days}d_{self.settings.stock_feed}.csv"
+            f"{_safe_name(symbol)}_{resolved}_{lookback_days}d_{self.settings.stock_feed}.csv"
         )
 
         if cache_file.exists() and not self._is_stale(cache_file):
@@ -65,10 +72,29 @@ class MarketData:
             if cached is not None and not cached.empty:
                 return cached
 
-        df = self._fetch(symbol, start, end)
+        df = self._fetch(symbol, start, end, resolved)
         df = self._normalize(df)
         self._write_cache(cache_file, df)
         return df
+
+    def _resolve_timeframe(self, timeframe: str | None) -> str:
+        """Explicit argument, then settings, then daily. Unknown names raise.
+
+        Silently serving daily bars for an hourly request is the failure this
+        guards against, so a typo is an error, not a fallback.
+        """
+        requested = timeframe or self.settings.schedule.get("timeframe") or "1Day"
+        name = str(requested).strip()
+        for known in TIMEFRAMES:
+            if name.lower() == known.lower():
+                return known
+        aliases = {"1d": "1Day", "day": "1Day", "1h": "1Hour", "hour": "1Hour"}
+        alias = aliases.get(name.lower())
+        if alias is not None:
+            return alias
+        raise ValueError(
+            f"unknown timeframe {requested!r}: choose from {', '.join(TIMEFRAMES)}"
+        )
 
     # --- internals -----------------------------------------------------
 
@@ -120,18 +146,18 @@ class MarketData:
             return CryptoHistoricalDataClient(key, secret)
         return StockHistoricalDataClient(key, secret)
 
-    def _fetch(self, symbol: str, start: datetime, end: datetime) -> pd.DataFrame:
+    def _fetch(self, symbol: str, start: datetime, end: datetime, timeframe: str = "1Day") -> pd.DataFrame:
         """Fetch bars from Alpaca. Tests monkeypatch this seam."""
         from alpaca.data.requests import CryptoBarsRequest, StockBarsRequest
 
         crypto = self.is_crypto(symbol)
         client = self._client(crypto)
-        timeframe = self._timeframe_for(symbol)
+        tf = self._timeframe_for(timeframe)
 
         if crypto:
             request = CryptoBarsRequest(
                 symbol_or_symbols=symbol,
-                timeframe=timeframe,
+                timeframe=tf,
                 start=start,
                 end=end,
             )
@@ -143,7 +169,7 @@ class MarketData:
 
             request = StockBarsRequest(
                 symbol_or_symbols=symbol,
-                timeframe=timeframe,
+                timeframe=tf,
                 start=start,
                 end=end,
                 feed=DataFeed(self.settings.stock_feed),
@@ -155,13 +181,11 @@ class MarketData:
             df = df.xs(symbol, level=0)
         return df
 
-    def _timeframe_for(self, symbol: str):
+    def _timeframe_for(self, timeframe: str):
+        """Map a resolved timeframe name to an Alpaca TimeFrame."""
         from alpaca.data.timeframe import TimeFrame
 
-        requested = self.settings.schedule.get("timeframe", "1Day")
-        name = TIMEFRAMES.get(requested)
-        if name is None:
-            return TimeFrame.Day
+        name = TIMEFRAMES.get(timeframe, "Day")
         if name == "Day":
             return TimeFrame.Day
         if name == "Hour":
