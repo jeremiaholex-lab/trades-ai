@@ -505,7 +505,7 @@ class FakeNotifier:
 
     def send(self, text):
         if self.explode:
-            raise RuntimeError("telegram down")
+            raise RuntimeError("discord down")
         self.sent.append(text)
         return True
 

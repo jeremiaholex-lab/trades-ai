@@ -16,7 +16,7 @@ primary_region = "iad"
   PYTHONUNBUFFERED = "1"
 
 # No inbound traffic: this bot only makes outbound calls to Alpaca, the news
-# feed and Telegram. Skipping the http_service block means no public URL and
+# feed and your Discord webhook. Skipping the http_service block means no public URL and
 # nothing to attack, which is the right default for a trading bot.
 [mounts]
   source = "trades_data"

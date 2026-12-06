@@ -1,4 +1,9 @@
-"""Telegram alerts: the phone buzzes when the bot does something or breaks."""
+"""Discord alerts: the phone buzzes when the bot does something or breaks.
+
+A channel webhook is the whole configuration: one URL, nothing to register and
+no bot account to invite. The URL itself is the credential, so it lives in a
+Fly secret and never in the repo.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +11,8 @@ import httpx
 
 from trades_ai.config import Settings
 
-MAX_MESSAGE_CHARS = 3900
+# Discord rejects message content over 2000 characters.
+MAX_MESSAGE_CHARS = 1900
 
 # Only things worth waking you for. Market-closed chatter and routine vetoes stay
 # in the journal, not on your phone.
@@ -21,15 +27,17 @@ NOTIFY_PREFIXES = (
 )
 
 
-class TelegramNotifier:
-    def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None, timeout: float = 8.0) -> None:
+class DiscordNotifier:
+    def __init__(
+        self, settings: Settings, transport: httpx.BaseTransport | None = None, timeout: float = 8.0
+    ) -> None:
         self.settings = settings
         self.transport = transport
         self.timeout = timeout
 
     @property
     def enabled(self) -> bool:
-        return bool(self.settings.telegram_token and self.settings.telegram_chat_id)
+        return bool(self.settings.discord_webhook_url)
 
     def send(self, text: str) -> bool:
         """Send a message. Returns False on any failure; never raises."""
@@ -37,15 +45,15 @@ class TelegramNotifier:
             return False
         if len(text) > MAX_MESSAGE_CHARS:
             text = text[: MAX_MESSAGE_CHARS - 3] + "..."
-        url = f"https://api.telegram.org/bot{self.settings.telegram_token}/sendMessage"
         payload = {
-            "chat_id": self.settings.telegram_chat_id,
-            "text": text,
-            "disable_web_page_preview": True,
+            "content": text,
+            # Symbol names are ours, but a reason string could contain "@everyone".
+            # An alert must never ping the whole server.
+            "allowed_mentions": {"parse": []},
         }
         try:
             with httpx.Client(transport=self.transport, timeout=self.timeout) as client:
-                response = client.post(url, json=payload)
+                response = client.post(self.settings.discord_webhook_url, json=payload)
                 response.raise_for_status()
             return True
         except Exception:

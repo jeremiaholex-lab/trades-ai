@@ -83,7 +83,7 @@ def _cmd_run(args: argparse.Namespace, settings) -> int:
     from trades_ai.advisor.llm import Advisor
     from trades_ai.broker.alpaca import Broker
     from trades_ai.journal.trade_log import Journal
-    from trades_ai.notify.telegram import TelegramNotifier
+    from trades_ai.notify.discord import DiscordNotifier
     from trades_ai.risk.manager import RiskManager
     from trades_ai.runner.scheduler import Runner
 
@@ -94,9 +94,9 @@ def _cmd_run(args: argparse.Namespace, settings) -> int:
         print(f"cannot run: {exc}", file=sys.stderr)
         return 2
 
-    notifier = TelegramNotifier(settings)
+    notifier = DiscordNotifier(settings)
     if not notifier.enabled:
-        print("alerts off: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to get cycle alerts")
+        print("alerts off: set DISCORD_WEBHOOK_URL to get cycle alerts")
 
     runner = Runner(
         settings=settings,
