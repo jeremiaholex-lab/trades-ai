@@ -95,14 +95,17 @@ class Broker:
         return bool(self.client.get_clock().is_open)
 
     def open_order_symbols(self) -> set[str]:
-        """Symbols with an order still working, so we never double-submit."""
+        """Symbols with an order still working, so we never double-submit.
+
+        A broker error propagates. An empty set is a fact callers act on: it can
+        re-submit an entry, reconcile a still-held position as a closed fill, and
+        flag a protected position as unprotected. So this fails closed instead of
+        turning a failed lookup into "nothing is working".
+        """
         from alpaca.trading.enums import QueryOrderStatus
         from alpaca.trading.requests import GetOrdersRequest
 
-        try:
-            orders = self.client.get_orders(GetOrdersRequest(status=QueryOrderStatus.OPEN))
-        except Exception:
-            return set()
+        orders = self.client.get_orders(GetOrdersRequest(status=QueryOrderStatus.OPEN))
         return {str(o.symbol) for o in orders}
 
     def submit_entry(self, symbol: str, qty: float, stop_price: float, client_order_id: str) -> str:

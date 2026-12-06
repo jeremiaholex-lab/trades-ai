@@ -174,3 +174,30 @@ def test_crypto_exit_is_gtc(settings):
     Broker(settings, client=client).submit_exit("BTC/USD", 0.5, "coid-5")
 
     assert client.submitted[0].time_in_force == TimeInForce.GTC
+
+
+class OrderLookupFailingClient(FakeTradingClient):
+    def get_orders(self, request):
+        raise RuntimeError("broker API unavailable")
+
+
+def test_open_order_symbols_raises_when_the_broker_fails(settings):
+    """A failed lookup must never read as "no open orders".
+
+    An empty set is a fact the runner acts on, so swallowing the error lets a
+    broker hiccup re-submit an entry, fabricate a closed fill, and raise a false
+    stop_unprotected alarm.
+    """
+    b = Broker(settings, client=OrderLookupFailingClient())
+    with pytest.raises(RuntimeError, match="unavailable"):
+        b.open_order_symbols()
+
+
+def test_open_order_symbols_reads_working_orders(settings):
+    client = FakeTradingClient()
+    client.get_orders = lambda request: [
+        SimpleNamespace(symbol="AAPL"),
+        SimpleNamespace(symbol="MSFT"),
+    ]
+
+    assert Broker(settings, client=client).open_order_symbols() == {"AAPL", "MSFT"}

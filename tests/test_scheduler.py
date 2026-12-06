@@ -608,3 +608,50 @@ def test_a_dry_run_never_burns_the_real_exit_order_id(settings, tmp_path):
     runner.cycle(datetime(2026, 12, 6, 15, 15, tzinfo=timezone.utc))
 
     assert len(broker.exits) == 1, "the real cycle must still be able to exit"
+
+
+class OrderLookupFailingBroker(FakeBroker):
+    def open_order_symbols(self):
+        raise RuntimeError("broker API unavailable")
+
+
+def test_order_lookup_failure_never_journals_a_fake_fill(settings, tmp_path):
+    """A look-up failure is not evidence that the position closed.
+
+    open_order_symbols() used to return an empty set on error, so a broker
+    hiccup looked like "this order is gone" and the journal recorded an
+    order_filled at a guessed price - a trade that never happened, in the very
+    record the go-live gate is counted from.
+    """
+    broker = OrderLookupFailingBroker(market_open=True)
+    market = FakeMarket({"AAPL": flat_bars(), "BTC/USD": flat_bars()})
+    journal = Journal(tmp_path / "j.sqlite")
+    journal.record(
+        "order_submitted",
+        "AAPL",
+        {"client_order_id": "coid-aapl", "price": 100.0, "qty": 10, "stop_price": 95.0},
+        "entry",
+    )
+    runner = make_runner(settings, broker, market, journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+
+    assert journal.events(kind="order_filled") == []
+    assert journal.events(kind="error")
+    assert broker.submitted == []
+
+
+def test_order_lookup_failure_never_journals_stop_unprotected(settings, tmp_path):
+    """A failed lookup must not accuse a protected position of being naked."""
+    broker = OrderLookupFailingBroker(
+        market_open=True,
+        positions=[Position(symbol="AAPL", qty=10, avg_entry_price=100.0, market_value=1090.0)],
+    )
+    journal = Journal(tmp_path / "j.sqlite")
+    journal.record("order_submitted", "AAPL", {"client_order_id": "c1", "stop_price": 95.0}, "")
+    runner = make_runner(settings, broker, FakeMarket({"AAPL": breakout_bars()}), journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+
+    assert journal.events(kind="stop_unprotected") == []
+    assert journal.events(kind="error")
