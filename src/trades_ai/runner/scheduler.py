@@ -184,12 +184,15 @@ class Runner:
                 return
 
             coid = self._entry_coid(symbol, name, bars.index[-1])
-            if self.journal.has_client_order_id(coid):
+            if not dry_run and self.journal.has_client_order_id(coid):
                 actions.append(f"skipped {symbol}: order {coid} already submitted")
                 return
             if not dry_run and symbol in self.broker.open_order_symbols():
                 actions.append(f"skipped {symbol}: an order for it is already working")
                 return
+
+            # A dry run must never poison the real stop book or the order dedup.
+            recorded_coid = coid if not dry_run else f"DRYRUN-{coid}"
 
             # Journal BEFORE submitting: a crash between the two must never
             # produce a second order on the next cycle.
@@ -197,13 +200,14 @@ class Runner:
                 "order_submitted",
                 symbol,
                 {
-                    "client_order_id": coid,
+                    "client_order_id": recorded_coid,
                     "qty": decision.qty,
                     "price": price,
                     "stop_price": decision.stop_price,
                     "strategy": name,
+                    "dry_run": dry_run,
                 },
-                f"{name} entry: {decision.reason}",
+                f"{name} entry{'' if not dry_run else ' (dry run)'}: {decision.reason}",
             )
             if not dry_run:
                 try:
@@ -292,6 +296,7 @@ class Runner:
             coid = self._exit_coid(position.symbol, entry, "stop")
             if self.journal.has_client_order_id(coid):
                 continue
+            self._journal_exit_order(position, coid, f"stop exit: price {price} at or below stop {stop}")
             try:
                 if not dry_run:
                     self.broker.submit_exit(position.symbol, position.qty, coid)
@@ -305,8 +310,7 @@ class Runner:
                 actions.append(f"stop exit FAILED for {position.symbol}: still unprotected")
                 continue
 
-            # Journal the exit only after it was actually sent, and only then
-            # does _open_entries stop treating the position as protected.
+            # Journal the outcome only after it was actually sent.
             self.journal.record(
                 "stop_exit",
                 position.symbol,
@@ -358,6 +362,7 @@ class Runner:
             coid = self._exit_coid(position.symbol, entry, "exit")
             if self.journal.has_client_order_id(coid):
                 continue
+            self._journal_exit_order(position, coid, f"{name} exit signal")
             try:
                 if not dry_run:
                     self.broker.submit_exit(position.symbol, position.qty, coid)
@@ -371,8 +376,6 @@ class Runner:
                 actions.append(f"exit failed for {position.symbol}: {type(exc).__name__}")
                 continue
 
-            price = float(bars["close"].iloc[-1])
-            self._record_fill(position.symbol, entry, price, coid, f"{name} exit signal")
             self._exited_this_cycle.add(position.symbol)
             actions.append(f"{'would exit' if dry_run else 'exited'} {position.symbol}: {name} exit signal")
 
@@ -399,6 +402,15 @@ class Runner:
                 symbol, entry, price, entry.get("client_order_id"), "position closed at broker", estimated=True
             )
             actions.append(f"reconciled {symbol}: position closed at broker")
+
+    def _journal_exit_order(self, position, coid: str, reason: str) -> None:
+        """Register the exit's client order id so it can never be sent twice."""
+        self.journal.record(
+            "order_submitted",
+            position.symbol,
+            {"client_order_id": coid, "qty": position.qty, "exit": True},
+            reason,
+        )
 
     def _record_fill(
         self, symbol: str, entry: dict, exit_price: float, coid, reason: str, estimated: bool = False
@@ -428,7 +440,11 @@ class Runner:
         """Entry orders with no recorded close: symbol -> entry details."""
         entries: dict[str, dict] = {}
         for event in self.journal.events():
-            if event.kind == "order_submitted" and not event.payload.get("exit"):
+            if (
+                event.kind == "order_submitted"
+                and not event.payload.get("exit")
+                and not event.payload.get("dry_run")
+            ):
                 entries[event.symbol] = {
                     "client_order_id": event.payload.get("client_order_id"),
                     "stop": event.payload.get("stop_price"),
@@ -436,7 +452,7 @@ class Runner:
                     "qty": event.payload.get("qty"),
                     "strategy": event.payload.get("strategy"),
                 }
-            elif event.kind in ("order_filled", "stop_exit"):
+            elif event.kind == "order_filled":
                 entries.pop(event.symbol, None)
         return entries
 

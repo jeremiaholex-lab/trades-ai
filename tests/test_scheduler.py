@@ -427,3 +427,62 @@ def test_closed_position_is_reconciled_into_a_fill(settings, tmp_path):
     fills = journal.events(kind="order_filled")
     assert fills and fills[0].symbol == "AAPL"
     assert fills[0].payload.get("estimated") is True
+
+def test_dry_run_does_not_block_the_real_entry(settings, tmp_path):
+    broker = FakeBroker(market_open=True)
+    market = FakeMarket({"AAPL": breakout_bars()})
+    journal = Journal(tmp_path / "j.sqlite")
+    runner = make_runner(settings, broker, market, journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc), dry_run=True)
+    runner.cycle(datetime(2026, 12, 6, 15, 5, tzinfo=timezone.utc))
+
+    assert len(broker.submitted) == 1
+
+
+def test_dry_run_entries_are_never_reconciled_as_fills(settings, tmp_path):
+    broker = FakeBroker(market_open=True, positions=[])
+    journal = Journal(tmp_path / "j.sqlite")
+    runner = make_runner(settings, broker, FakeMarket({"AAPL": breakout_bars()}), journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc), dry_run=True)
+    journal.record("order_submitted", "MSFT", {"client_order_id": "real-old", "qty": 1, "price": 10.0, "stop_price": 9.0}, "seed")
+    runner.cycle(datetime(2026, 12, 6, 15, 5, tzinfo=timezone.utc))
+
+    fills = journal.events(kind="order_filled")
+    assert [f.symbol for f in fills] == ["MSFT"]
+
+def test_crypto_stop_exit_is_not_repeated_while_the_sell_is_pending(settings, tmp_path):
+    broker = FakeBroker(
+        market_open=False,
+        positions=[Position(symbol="BTC/USD", qty=0.5, avg_entry_price=50000.0, market_value=24000.0)],
+    )
+    market = FakeMarket({"BTC/USD": flat_bars()})
+    journal = Journal(tmp_path / "j.sqlite")
+    journal.record("order_submitted", "BTC/USD", {"client_order_id": "c1", "qty": 0.5, "stop_price": 101.0}, "")
+    runner = make_runner(settings, broker, market, journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+    runner.cycle(datetime(2026, 12, 6, 15, 15, tzinfo=timezone.utc))
+
+    assert len(broker.exits) == 1
+
+
+def test_exit_signal_is_not_repeated_while_the_sell_is_pending(settings, tmp_path):
+    falling = breakout_bars()
+    falling.loc[falling.index[-1], "close"] = 50.0
+    falling.loc[falling.index[-1], "low"] = 49.0
+    falling.loc[falling.index[-1], "high"] = 51.0
+
+    broker = FakeBroker(
+        market_open=True,
+        positions=[Position(symbol="AAPL", qty=10, avg_entry_price=100.0, market_value=500.0)],
+    )
+    journal = Journal(tmp_path / "j.sqlite")
+    journal.record("order_submitted", "AAPL", {"client_order_id": "c1", "qty": 10, "stop_price": 40.0}, "")
+    runner = make_runner(settings, broker, FakeMarket({"AAPL": falling}), journal)
+
+    runner.cycle(datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+    runner.cycle(datetime(2026, 12, 6, 15, 15, tzinfo=timezone.utc))
+
+    assert len(broker.exits) == 1
