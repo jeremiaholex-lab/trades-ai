@@ -57,6 +57,34 @@ def _cmd_backtest(args: argparse.Namespace, settings) -> int:
     return 0
 
 
+def _cmd_run(args: argparse.Namespace, settings) -> int:
+    from trades_ai.advisor.llm import Advisor
+    from trades_ai.broker.alpaca import Broker
+    from trades_ai.journal.trade_log import Journal
+    from trades_ai.risk.manager import RiskManager
+    from trades_ai.runner.scheduler import Runner
+
+    journal = Journal()
+    runner = Runner(
+        settings=settings,
+        market=MarketData(settings),
+        broker=Broker(settings),
+        risk=RiskManager(settings),
+        advisor=Advisor(settings),
+        journal=journal,
+    )
+
+    if args.once:
+        actions = runner.cycle(dry_run=args.dry_run)
+        for action in actions:
+            print(action)
+        return 0
+
+    print("running: Ctrl+C to stop")
+    runner.run_forever()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="trades-ai", description="Trading bot CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -79,6 +107,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "backtest":
         return _cmd_backtest(args, settings)
+
+    if args.command == "run":
+        return _cmd_run(args, settings)
 
     print(f"'{args.command}' is not wired up yet", file=sys.stderr)
     return 1
