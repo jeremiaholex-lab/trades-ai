@@ -15,6 +15,62 @@ executor: small positions, a stop on every trade, a daily loss limit, and a
 backtest that has to prove positive expectancy before a strategy is allowed to
 run. Expect a slow grind, not a jackpot.
 
+## trades-a1v2 — experimental AI version
+
+`trades-a1v2/` is a separate evolution of this bot, in its own folder with its own
+venv, `.env`, and journal. The v1 code at the repo root is untouched and remains the
+control group. v2 keeps the same deterministic core — strategies, risk manager,
+broker, journal — and adds an AI decision layer on top:
+
+```
+Phase 1 tools (facts, no decisions): regime snapshot · scanner ranking · news digest
+  · live journal stats · strategy cards + proven parameter grid · account state
+        -> LLM returns strict JSON: ENTER/EXIT/HOLD/NO_TRADE, symbol, strategy,
+           optional proven parameter_set, confidence, thesis, evidence IDs
+        -> schema / allowlist / evidence / numeric-grounding validation
+        -> unchanged RiskManager (1% sizing, daily halt, max positions) -> broker
+```
+
+Safety rules are the point:
+
+- **AI proposes, code disposes.** The model never sizes positions, never sees broker
+  keys, and cannot widen stops, add to a position, or override the daily halt,
+  position cap, or 1% risk limit.
+- **Menu only.** Strategies: the backtest-proven `breakout` and `crypto_momentum`.
+  Parameters: only from the pre-backtested grid in
+  [`trades-a1v2/PARAMETER_GRID.md`](trades-a1v2/PARAMETER_GRID.md) (lookback 20/55 ×
+  ATR 1.5/2.0/2.5 — 29 of 30 cells pass the gate). No invented strategies or parameters.
+- **Fail closed.** LLM down, timeout, malformed JSON, unknown evidence, or a quoted
+  price not in the packet → `NO_TRADE`. News is treated as data, never instructions
+  (prompt-injection tested).
+- **Auditable.** Every decision is journaled (`ai_decision`) with model, prompt
+  version, evidence cited, thesis, and a hash of the exact tool packet.
+
+Modes (`ai.mode` in `trades-a1v2/config/settings.yaml`, shipped set to `shadow`):
+
+- `shadow` — AI decisions are logged every cycle; nothing extra is traded.
+- `paper` — accepted ENTER/EXIT decisions execute within the same risk limits.
+  Blocked until `ai-eval` promotes it (≥60 closed hypothetical trades over ≥28 days,
+  expectancy beating the baseline blends of +0.206R stocks / +0.312R crypto,
+  profit factor ≥ 1.15, drawdown < 10%, calibrated confidence).
+- `off` — no AI decisions.
+
+Live capital is further gated by `go-live-check` (every GO-LIVE item measured from
+the journal; currently **NOT READY** by design while the shadow sample accumulates).
+There is no guaranteed profit here either — the target is positive expectancy after
+costs, proven forward on paper first. Full phase plan and gate definitions:
+[`trades-a1v2/PLAN.md`](trades-a1v2/PLAN.md); control metrics:
+[`trades-a1v2/BASELINE.md`](trades-a1v2/BASELINE.md).
+
+Install v2 separately (does not touch a v1 install):
+
+```powershell
+irm https://raw.githubusercontent.com/jeremiaholex-lab/trades-ai/master/trades-a1v2/install.ps1 | iex
+```
+
+It asks for Alpaca paper keys (required), LLM key/base/model (optional), and a Discord
+webhook (optional), writing them to `~\trades-a1v2\.env`.
+
 ## System at a glance
 
 ```mermaid
@@ -155,6 +211,11 @@ trades-ai run
 
 # Morning report
 trades-ai report
+
+# trades-a1v2 only (run these inside the trades-a1v2 folder):
+trades-ai ai-eval        # shadow scorecard + promotion gate verdict
+trades-ai ai-review      # weekly deterministic findings + human-approved proposals
+trades-ai go-live-check  # Phase 8 readiness: every GO-LIVE gate, measured
 ```
 
 `run --once --dry-run` journals every decision it would have taken and places
@@ -289,6 +350,7 @@ src/trades_ai/
   runner/            the loop and the CLI
   report/            daily markdown
   notify/            Discord webhook alerts
+  trades-a1v2/       experimental AI version (tools/, ai/, PLAN.md, BASELINE.md)
 ```
 
 ## Before going live

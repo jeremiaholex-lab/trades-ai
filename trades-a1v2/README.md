@@ -1,9 +1,15 @@
-# trades-ai (v1 code, v2 scaffold)
+# trades-a1v2 — AI-augmented trading system
 
-> **trades-a1v2 (experimental v2)** — this folder is a scaffolded copy of v1 from
-> Phase 0 of [`PLAN.md`](PLAN.md). v1 at the repo root remains the untouched baseline/control.
-> v2 has its own `.venv`, `.env` (blank template — fill in your **paper** keys), and journal.
-> Baseline control metrics live in [`BASELINE.md`](BASELINE.md).
+> **trades-a1v2 (experimental v2)** — same deterministic core as v1 (strategies, risk,
+> broker, journal) plus an AI decision layer: Phase 1 tools supply facts (regime
+> snapshot, scanner, news digest, journal stats, strategy cards, proven parameter
+> grid, account state), an LLM returns a strict JSON decision, and validation +
+> the unchanged risk manager dispose. Shipped config runs `ai.mode: shadow`
+> (decisions journaled, nothing extra traded); `paper` execution and live capital
+> stay gated by `ai-eval` / `go-live-check` — see [`PLAN.md`](PLAN.md).
+> v1 at the repo root remains the untouched baseline/control. v2 has its own
+> `.venv`, `.env` (fill in your **paper** keys via the installer below), and journal.
+> Control metrics: [`BASELINE.md`](BASELINE.md) · parameter grid: [`PARAMETER_GRID.md`](PARAMETER_GRID.md).
 
 ## Install trades-a1v2 separately (one-liner, PowerShell)
 
@@ -11,7 +17,7 @@
 irm https://raw.githubusercontent.com/jeremiaholex-lab/trades-ai/master/trades-a1v2/install.ps1 | iex
 ```
 
-While the GitHub repo is private, use the git variant (uses your stored GitHub credentials):
+Prefer git? The clone variant works too (public repo: no credentials needed):
 
 ```powershell
 git clone https://github.com/jeremiaholex-lab/trades-ai.git $HOME\trades-ai-src; & $HOME\trades-ai-src\trades-a1v2\install.ps1
