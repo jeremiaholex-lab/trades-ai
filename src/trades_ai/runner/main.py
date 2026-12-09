@@ -137,6 +137,13 @@ def _cmd_report(args: argparse.Namespace, settings) -> int:
     return 0
 
 
+def _cmd_dashboard(args: argparse.Namespace, settings) -> int:
+    from trades_ai.dashboard.server import DashboardConfig, serve_dashboard
+
+    config = DashboardConfig(title="trades-ai", journal_path=journal_path(), ai_enabled=False)
+    return serve_dashboard(config, settings, host=args.host, port=args.port)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="trades-ai", description="Trading bot CLI")
     shared = argparse.ArgumentParser(add_help=False)
@@ -155,6 +162,10 @@ def build_parser() -> argparse.ArgumentParser:
     rep = sub.add_parser("report", help="Write the daily report", parents=[shared])
     rep.add_argument("--date", default=None)
 
+    dash = sub.add_parser("dashboard", help="Serve the read-only live dashboard (localhost)", parents=[shared])
+    dash.add_argument("--host", default="127.0.0.1")
+    dash.add_argument("--port", type=int, default=8787)
+
     return parser
 
 
@@ -170,6 +181,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "report":
         return _cmd_report(args, settings)
+
+    if args.command == "dashboard":
+        return _cmd_dashboard(args, settings)
 
 
 if __name__ == "__main__":  # pragma: no cover

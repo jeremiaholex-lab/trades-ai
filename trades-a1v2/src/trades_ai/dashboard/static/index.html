@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trading Dashboard</title>
+<style>
+  :root{
+    --bg:#070b14; --card:rgba(255,255,255,.045); --card2:rgba(255,255,255,.07);
+    --border:rgba(255,255,255,.09); --text:#e8eef7; --muted:#8b98ad;
+    --cyan:#22d3ee; --violet:#a78bfa; --green:#34d399; --red:#fb7185; --amber:#fbbf24;
+    --grad:linear-gradient(90deg,var(--cyan),var(--violet));
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:
+      radial-gradient(900px 500px at 15% -10%, rgba(34,211,238,.14), transparent 60%),
+      radial-gradient(900px 600px at 90% -20%, rgba(167,139,250,.16), transparent 60%),
+      var(--bg);
+    color:var(--text);
+    font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    min-height:100vh;
+  }
+  .wrap{max-width:1440px;margin:0 auto;padding:22px 22px 40px}
+  header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:20px}
+  .logo{width:46px;height:46px;border-radius:14px;background:var(--grad);display:flex;align-items:center;justify-content:center;box-shadow:0 8px 30px rgba(34,211,238,.35)}
+  .logo svg{width:26px;height:26px}
+  h1{font-size:24px;margin:0;letter-spacing:.2px}
+  h1 .thin{color:var(--muted);font-weight:500}
+  .sub{color:var(--muted);font-size:13px;margin-top:2px}
+  .spacer{flex:1}
+  .badge{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;border:1px solid var(--border);background:var(--card);font-size:12px;font-weight:600;letter-spacing:.4px}
+  .badge.mode-paper{color:var(--green);border-color:rgba(52,211,153,.4)}
+  .badge.mode-live{color:var(--red);border-color:rgba(251,113,133,.5)}
+  .badge.ai{color:var(--violet);border-color:rgba(167,139,250,.45)}
+  .live-dot{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 0 0 rgba(52,211,153,.6);animation:pulse 1.8s infinite}
+  .live-dot.stale{background:var(--amber);box-shadow:none;animation:none}
+  @keyframes pulse{70%{box-shadow:0 0 0 9px rgba(52,211,153,0)}100%{box-shadow:0 0 0 0 rgba(52,211,153,0)}}
+  #clock{font-variant-numeric:tabular-nums;color:var(--muted);font-size:13px}
+  #conn{font-size:12px;color:var(--amber)}
+  /* process flow */
+  .flow{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+  .node{flex:1;min-width:128px;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:12px 14px;position:relative;overflow:hidden}
+  .node::before{content:"";position:absolute;inset:0 0 auto 0;height:3px;background:var(--grad);opacity:.85}
+  .node .t{font-weight:700;font-size:13px;letter-spacing:.6px;text-transform:uppercase}
+  .node .v{font-size:22px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums}
+  .node .d{color:var(--muted);font-size:11px;margin-top:2px}
+  .arrow{display:flex;align-items:center;color:var(--cyan);font-weight:800;font-size:18px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:18px}
+  .stat{background:var(--card);border:1px solid var(--border);border-radius:18px;padding:16px 18px;backdrop-filter:blur(8px)}
+  .stat .label{color:var(--muted);font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase}
+  .stat .value{font-size:27px;font-weight:800;margin-top:6px;font-variant-numeric:tabular-nums}
+  .stat .hint{color:var(--muted);font-size:11px;margin-top:3px}
+  .pos{color:var(--green)} .neg{color:var(--red)}
+  .grid{display:grid;grid-template-columns:1.65fr 1fr;gap:14px;margin-bottom:18px}
+  @media (max-width:980px){.grid{grid-template-columns:1fr}}
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:18px;backdrop-filter:blur(8px)}
+  .panel h2{margin:0 0 4px;font-size:15px;letter-spacing:.4px}
+  .panel .note{color:var(--muted);font-size:12px;margin-bottom:10px}
+  canvas{width:100%;display:block}
+  #eqChart{height:280px;cursor:crosshair}
+  #aiChart{height:190px}
+  .chart-wrap{position:relative}
+  #eqTip{position:absolute;pointer-events:none;background:rgba(10,15,26,.92);border:1px solid var(--border);border-radius:10px;padding:7px 10px;font-size:12px;display:none;white-space:nowrap;z-index:3}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{color:var(--muted);text-align:left;font-size:11px;letter-spacing:.7px;text-transform:uppercase;padding:6px 8px;border-bottom:1px solid var(--border)}
+  td{padding:8px;border-bottom:1px solid rgba(255,255,255,.05);font-variant-numeric:tabular-nums}
+  .bars{display:flex;flex-direction:column;gap:7px;margin-top:6px}
+  .bar-row{display:grid;grid-template-columns:118px 1fr 44px;align-items:center;gap:10px;font-size:12px}
+  .bar-track{height:9px;background:rgba(255,255,255,.06);border-radius:99px;overflow:hidden}
+  .bar-fill{height:100%;background:var(--grad);border-radius:99px;transition:width .6s ease}
+  .feed{display:flex;flex-direction:column;gap:8px;max-height:420px;overflow:auto}
+  .ev{display:flex;gap:10px;align-items:flex-start;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:9px 11px;animation:flash 1.2s ease}
+  @keyframes flash{from{background:rgba(34,211,238,.16)}to{background:rgba(255,255,255,.03)}}
+  .pill{flex:none;font-size:10px;font-weight:800;letter-spacing:.5px;padding:3px 8px;border-radius:999px;border:1px solid var(--border);text-transform:uppercase}
+  .pill.fill{color:var(--green);border-color:rgba(52,211,153,.45)}
+  .pill.submitted{color:var(--cyan);border-color:rgba(34,211,238,.45)}
+  .pill.signal{color:#2dd4bf;border-color:rgba(45,212,191,.45)}
+  .pill.bad{color:var(--red);border-color:rgba(251,113,133,.45)}
+  .pill.warn{color:var(--amber);border-color:rgba(251,191,36,.45)}
+  .pill.ai{color:var(--violet);border-color:rgba(167,139,250,.5)}
+  .ev .when{color:var(--muted);font-size:11px;flex:none;width:74px;font-variant-numeric:tabular-nums}
+  .ev .body{min-width:0}
+  .ev .sym{font-weight:700;font-size:13px}
+  .ev .det{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+  .chip{background:var(--card2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:12px}
+  .hidden{display:none!important}
+  .empty{color:var(--muted);font-size:13px;padding:14px 4px}
+  footer{color:var(--muted);font-size:12px;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#081018" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 8 11 12 14 20 5"/><polyline points="14 5 20 5 20 11"/></svg></div>
+    <div>
+      <h1><span id="appName">Trading Dashboard</span> <span class="thin">/ live paper account</span></h1>
+      <div class="sub">Read-only live view · refreshes every 3s · places no orders</div>
+    </div>
+    <div class="spacer"></div>
+    <span id="modeBadge" class="badge">—</span>
+    <span id="aiBadge" class="badge ai hidden">AI shadow</span>
+    <span class="badge"><span id="liveDot" class="live-dot"></span><span id="liveText">connecting…</span></span>
+    <span id="clock"></span>
+  </header>
+  <div id="conn"></div>
+
+  <div class="flow" id="flow">
+    <div class="node"><div class="t">Market Data</div><div class="v" id="fSignals">–</div><div class="d">signals today</div></div><div class="arrow">→</div>
+    <div class="node"><div class="t">Strategies</div><div class="v" id="fVetoWarn">–</div><div class="d">vetoes / risk rejects today</div></div><div class="arrow">→</div>
+    <div class="node" id="aiNode" style="display:none"><div class="t">AI Decision</div><div class="v" id="fAi">–</div><div class="d">shadow decisions today</div></div><div class="arrow" id="aiArrow" style="display:none">→</div>
+    <div class="node"><div class="t">Risk Manager</div><div class="v" id="fRisk">–</div><div class="d">checks are fail-closed</div></div><div class="arrow">→</div>
+    <div class="node"><div class="t">Broker · Alpaca</div><div class="v" id="fOrders">–</div><div class="d">orders submitted today</div></div><div class="arrow">→</div>
+    <div class="node"><div class="t">Journal</div><div class="v" id="fFills">–</div><div class="d">fills closed today</div></div>
+  </div>
+
+  <div class="cards">
+    <div class="stat"><div class="label">Equity</div><div class="value" id="sEquity">–</div><div class="hint" id="sEquityHint">broker</div></div>
+    <div class="stat"><div class="label">Day P&amp;L</div><div class="value" id="sDayPnl">–</div><div class="hint">broker today</div></div>
+    <div class="stat"><div class="label">Realized P&amp;L</div><div class="value" id="sRealized">–</div><div class="hint">journal fills</div></div>
+    <div class="stat"><div class="label">Win Rate</div><div class="value" id="sWinRate">–</div><div class="hint" id="sFillsHint">closed trades</div></div>
+    <div class="stat"><div class="label">Profit Factor</div><div class="value" id="sPf">–</div><div class="hint">gross win / gross loss</div></div>
+    <div class="stat"><div class="label">Open Positions</div><div class="value" id="sPositions">–</div><div class="hint" id="sOrdersHint">working orders</div></div>
+    <div class="stat"><div class="label">Last Heartbeat</div><div class="value" id="sHeartbeat">–</div><div class="hint">bot cycle age</div></div>
+    <div class="stat"><div class="label">Events Today</div><div class="value" id="sEventsToday">–</div><div class="hint">journal activity</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <h2>Equity curve</h2>
+      <div class="note">Journal fills compounded from settings equity + live broker equity · hover for values</div>
+      <div class="chart-wrap"><canvas id="eqChart"></canvas><div id="eqTip"></div></div>
+    </div>
+    <div class="panel">
+      <h2>Open positions</h2>
+      <div class="note">Live from Alpaca (paper account)</div>
+      <div id="positionsWrap"><div class="empty">Loading…</div></div>
+      <h2 style="margin-top:16px">Journal activity</h2>
+      <div class="note">All-time event counts by kind</div>
+      <div class="bars" id="kindBars"></div>
+    </div>
+  </div>
+
+  <div class="panel hidden" id="aiPanel" style="margin-bottom:18px">
+    <h2>AI decision layer</h2>
+    <div class="note">Shadow decisions from the journal — accepted vs rejected, confidence over time, chosen parameter sets</div>
+    <div class="chips" id="aiChips"></div>
+    <canvas id="aiChart"></canvas>
+    <div class="bars" id="paramBars" style="margin-top:10px"></div>
+    <div class="feed" id="aiFeed" style="margin-top:12px"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Live activity</h2>
+    <div class="note">Newest journal events first · updates automatically</div>
+    <div class="feed" id="eventFeed"><div class="empty">Loading…</div></div>
+  </div>
+
+  <footer id="foot">Read-only dashboard · binds to 127.0.0.1 by default · data from the local journal + Alpaca paper account</footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money = v => v == null ? "–" : (v < 0 ? "-$" : "$") + Math.abs(Number(v)).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const pct = (v,d=1) => v == null ? "–" : (Number(v)*100).toFixed(d) + "%";
+const num = (v,d=2) => v == null ? "–" : Number(v).toFixed(d);
+function colorize(el, v){ el.classList.remove("pos","neg"); if(v != null && Number(v) > 0) el.classList.add("pos"); if(v != null && Number(v) < 0) el.classList.add("neg"); }
+function ageText(sec){
+  if(sec == null) return "never";
+  if(sec < 60) return sec + "s ago";
+  if(sec < 3600) return Math.round(sec/60) + "m ago";
+  return (sec/3600).toFixed(1) + "h ago";
+}
+function pillClass(kind){
+  if(kind === "order_filled") return "fill";
+  if(kind === "order_submitted") return "submitted";
+  if(kind === "signal") return "signal";
+  if(kind === "ai_decision") return "ai";
+  if(kind === "veto" || kind === "risk_reject") return "warn";
+  if(kind === "error" || kind === "order_failed" || kind === "stop_unprotected") return "bad";
+  return "";
+}
+function fitCanvas(cv){
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(r.width * dpr)); cv.height = Math.max(1, Math.round(r.height * dpr));
+  const ctx = cv.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0);
+  return {ctx, w: r.width, h: r.height};
+}
+let eqGeom = null, lastData = null;
+function drawEquity(points, hoverIdx){
+  const cv = $("eqChart"); if(!cv || !points || !points.length) return;
+  const box = cv.getBoundingClientRect(); if(box.width < 10) return;
+  const {ctx, w, h} = fitCanvas(cv);
+  const padL = 58, padR = 14, padT = 12, padB = 26;
+  const vals = points.map(p => p.equity);
+  let min = Math.min(...vals), max = Math.max(...vals);
+  if(min === max){ min -= 1; max += 1; }
+  const span = max - min; min -= span * 0.08; max += span * 0.08;
+  const X = i => padL + (w - padL - padR) * (points.length === 1 ? 0.5 : i / (points.length - 1));
+  const Y = v => padT + (h - padT - padB) * (1 - (v - min) / (max - min));
+  ctx.clearRect(0,0,w,h);
+  ctx.strokeStyle = "rgba(255,255,255,.07)"; ctx.fillStyle = "rgba(139,152,173,.9)"; ctx.font = "11px Inter, sans-serif"; ctx.lineWidth = 1;
+  for(let g = 0; g <= 4; g++){
+    const v = min + (max - min) * g / 4, y = Y(v);
+    ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(w-padR,y); ctx.stroke();
+    ctx.fillText("$" + Math.round(v).toLocaleString(), 4, y + 4);
+  }
+  const grad = ctx.createLinearGradient(padL,0,w-padR,0); grad.addColorStop(0,"#22d3ee"); grad.addColorStop(1,"#a78bfa");
+  const fill = ctx.createLinearGradient(0,padT,0,h-padB); fill.addColorStop(0,"rgba(34,211,238,.28)"); fill.addColorStop(1,"rgba(167,139,250,.02)");
+  ctx.beginPath();
+  points.forEach((p,i)=>{ const x=X(i), y=Y(p.equity); i ? ctx.lineTo(x,y) : ctx.moveTo(x,y); });
+  ctx.strokeStyle = grad; ctx.lineWidth = 2.6; ctx.lineJoin = "round"; ctx.stroke();
+  ctx.lineTo(X(points.length-1), h-padB); ctx.lineTo(X(0), h-padB); ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+  const last = points.length - 1;
+  ctx.beginPath(); ctx.arc(X(last), Y(points[last].equity), 4.5, 0, Math.PI*2); ctx.fillStyle = "#22d3ee"; ctx.fill();
+  ctx.beginPath(); ctx.arc(X(last), Y(points[last].equity), 9, 0, Math.PI*2); ctx.strokeStyle = "rgba(34,211,238,.5)"; ctx.stroke();
+  ctx.fillStyle = "rgba(139,152,173,.9)";
+  ctx.fillText(String(points[0].ts).slice(0,10), padL, h - 8);
+  const lt = String(points[last].ts).slice(0,10);
+  ctx.fillText(lt, Math.max(padL, w - padR - ctx.measureText(lt).width), h - 8);
+  if(hoverIdx != null && points[hoverIdx]){
+    const x = X(hoverIdx), y = Y(points[hoverIdx].equity);
+    ctx.beginPath(); ctx.moveTo(x,padT); ctx.lineTo(x,h-padB); ctx.strokeStyle = "rgba(255,255,255,.25)"; ctx.stroke();
+    ctx.beginPath(); ctx.arc(x,y,5,0,Math.PI*2); ctx.fillStyle = "#fff"; ctx.fill();
+  }
+  eqGeom = {points, X, Y, hoverIdx};
+}
+$("eqChart").addEventListener("mousemove", e => {
+  if(!eqGeom) return;
+  const r = e.target.getBoundingClientRect(), x = e.clientX - r.left;
+  let best = 0, bd = 1e18;
+  eqGeom.points.forEach((p,i)=>{ const d = Math.abs(eqGeom.X(i) - x); if(d < bd){ bd = d; best = i; } });
+  drawEquity(eqGeom.points, best);
+  const p = eqGeom.points[best], tip = $("eqTip");
+  tip.style.display = "block";
+  tip.style.left = Math.min(r.width - 170, Math.max(8, eqGeom.X(best) + 10)) + "px";
+  tip.style.top = Math.max(8, eqGeom.Y(p.equity) - 44) + "px";
+  tip.innerHTML = esc(String(p.ts).replace("T"," ").slice(0,16)) + "<br><b>" + money(p.equity) + "</b>";
+});
+$("eqChart").addEventListener("mouseleave", () => { $("eqTip").style.display = "none"; if(eqGeom) drawEquity(eqGeom.points, null); });
+
+function drawScatter(series){
+  const cv = $("aiChart"); if(!cv || !series || !series.length) return;
+  const box = cv.getBoundingClientRect(); if(box.width < 10) return;
+  const {ctx, w, h} = fitCanvas(cv);
+  const padL = 34, padR = 12, padT = 10, padB = 22;
+  ctx.clearRect(0,0,w,h);
+  ctx.strokeStyle = "rgba(255,255,255,.07)"; ctx.fillStyle = "rgba(139,152,173,.9)"; ctx.font = "11px Inter, sans-serif";
+  [0,0.5,1].forEach(v => { const y = padT + (h-padT-padB)*(1-v); ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(w-padR,y); ctx.stroke(); ctx.fillText(v.toFixed(1), 8, y+4); });
+  series.forEach((s,i) => {
+    if(s.confidence == null) return;
+    const x = padL + (w-padL-padR) * (series.length === 1 ? .5 : i/(series.length-1));
+    const y = padT + (h-padT-padB) * (1 - Number(s.confidence));
+    ctx.beginPath(); ctx.arc(x,y, s.accepted ? 4.5 : 4, 0, Math.PI*2);
+    ctx.fillStyle = s.accepted ? "#a78bfa" : "#fb7185"; ctx.globalAlpha = .9; ctx.fill(); ctx.globalAlpha = 1;
+  });
+  ctx.fillText("decision confidence over time · violet=accepted · rose=rejected", padL, h - 6);
+}
+
+function render(data){
+  lastData = data;
+  document.title = (data.app_name || "Trading Dashboard");
+  $("appName").textContent = data.app_name || "Trading Dashboard";
+  const mb = $("modeBadge");
+  mb.textContent = "MODE " + String(data.mode || "?").toUpperCase();
+  mb.className = "badge mode-" + String(data.mode || "");
+  const aiOn = data.ai && data.ai.available;
+  $("aiBadge").classList.toggle("hidden", !aiOn);
+  if(data.ai_mode) $("aiBadge").textContent = "AI " + String(data.ai_mode).toUpperCase();
+  $("aiPanel").classList.toggle("hidden", !aiOn);
+  $("aiNode").style.display = aiOn ? "" : "none";
+  $("aiArrow").style.display = aiOn ? "" : "none";
+
+  const j = data.journal || {}, b = data.broker || {};
+  $("sEquity").textContent = b.equity != null ? money(b.equity) : "journal only";
+  $("sEquityHint").textContent = b.equity != null ? "live broker (paper)" : (data.broker_error ? "broker unavailable" : "broker");
+  colorize($("sDayPnl"), b.day_pnl); $("sDayPnl").textContent = money(b.day_pnl);
+  colorize($("sRealized"), j.realized_pnl); $("sRealized").textContent = money(j.realized_pnl);
+  $("sWinRate").textContent = pct(j.win_rate);
+  $("sFillsHint").textContent = (j.fills ?? 0) + " closed trades";
+  $("sPf").textContent = j.profit_factor == null ? (j.fills > 0 ? "∞" : "–") : num(j.profit_factor);
+  const poss = b.positions || [];
+  $("sPositions").textContent = b.equity != null ? poss.length : "–";
+  $("sOrdersHint").textContent = b.open_orders != null ? (b.open_orders + " working orders") : "broker orders";
+  const age = j.last_heartbeat_age_sec;
+  $("sHeartbeat").textContent = ageText(age);
+  const fresh = age != null && age < 1200;
+  $("liveDot").className = "live-dot" + (fresh ? "" : " stale");
+  $("liveText").textContent = fresh ? "BOT RUNNING" : (age == null ? "NO HEARTBEAT YET" : "STALE " + ageText(age));
+  const today = j.today_by_kind || {};
+  $("sEventsToday").textContent = Object.values(today).reduce((a,c)=>a+c,0);
+  $("fSignals").textContent = today.signal || 0;
+  $("fVetoWarn").textContent = (today.veto || 0) + " / " + (today.risk_reject || 0);
+  $("fAi").textContent = today.ai_decision || 0;
+  $("fRisk").textContent = (today.risk_reject || 0) + " rejected";
+  $("fOrders").textContent = today.order_submitted || 0;
+  $("fFills").textContent = today.order_filled || 0;
+
+  drawEquity(j.equity_series || [], null);
+
+  const pw = $("positionsWrap");
+  if(!poss.length){
+    pw.innerHTML = "<div class='empty'>" + (b.equity != null ? "Flat — no open positions." : "Broker unavailable — journal-only mode.") + "</div>";
+  } else {
+    pw.innerHTML = "<table><tr><th>Symbol</th><th>Qty</th><th>Avg entry</th><th>Value</th></tr>" +
+      poss.map(p => `<tr><td><b>${esc(p.symbol)}</b></td><td>${esc(p.qty)}</td><td>${money(p.avg_entry_price)}</td><td>${money(p.market_value)}</td></tr>`).join("") + "</table>";
+  }
+
+  const kinds = Object.entries(j.by_kind || {}).sort((x,y)=>y[1]-x[1]);
+  const maxK = kinds.length ? kinds[0][1] : 1;
+  $("kindBars").innerHTML = kinds.slice(0,9).map(([k,v]) =>
+    `<div class="bar-row"><span>${esc(k)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v/maxK*100)}%"></div></div><span>${v}</span></div>`).join("")
+    || "<div class='empty'>No events yet.</div>";
+
+  $("eventFeed").innerHTML = (j.recent || []).map(e =>
+    `<div class="ev"><span class="when">${esc(String(e.ts).slice(11,19))}</span><span class="pill ${pillClass(e.kind)}">${esc(e.kind.replaceAll("_"," "))}</span><div class="body"><span class="sym">${esc(e.symbol)}</span> <span class="det">${esc(e.detail || e.reason || "")}</span></div></div>`
+  ).join("") || "<div class='empty'>No journal events yet.</div>";
+
+  if(aiOn){
+    const a = data.ai;
+    $("aiChips").innerHTML =
+      `<span class="chip">decisions <b>${a.total}</b></span><span class="chip">accepted <b>${a.accepted}</b></span><span class="chip">rejected <b>${a.rejected}</b></span>` +
+      Object.entries(a.by_action || {}).map(([k,v]) => `<span class="chip">${esc(k)} <b>${v}</b></span>`).join("");
+    drawScatter(a.series || []);
+    const pu = Object.entries(a.parameter_usage || {}).sort((x,y)=>y[1]-x[1]);
+    const maxP = pu.length ? pu[0][1] : 1;
+    $("paramBars").innerHTML = "<div class='note' style='margin:0 0 6px'>Parameter sets chosen (accepted ENTERs)</div>" +
+      (pu.map(([k,v]) => `<div class="bar-row"><span>${esc(k)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v/maxP*100)}%"></div></div><span>${v}</span></div>`).join("") || "<div class='empty'>No accepted ENTERs yet.</div>");
+    $("aiFeed").innerHTML = (a.recent || []).map(d =>
+      `<div class="ev"><span class="when">${esc(String(d.ts).slice(11,19))}</span><span class="pill ai">${esc(d.action || "?")}</span><div class="body"><span class="sym">${esc(d.symbol || "-")}</span> <span class="det">${esc(d.strategy || "")} ${esc(d.parameter_set || "")} · conf ${d.confidence ?? "–"} · ${d.accepted ? "accepted" : "rejected: " + esc(d.rejection_reason || "")} · ${esc(d.execution_status || "")}</span><div class="det">${esc(d.thesis || "")}</div></div></div>`
+    ).join("") || "<div class='empty'>No AI decisions journaled yet.</div>";
+  }
+  $("clock").textContent = new Date().toLocaleTimeString();
+}
+
+async function poll(){
+  try{
+    const r = await fetch("/api/summary", {cache:"no-store"});
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    render(await r.json());
+    $("conn").textContent = "";
+  }catch(err){
+    $("conn").textContent = "connection lost — retrying… (" + err.message + ")";
+    $("liveDot").className = "live-dot stale";
+    $("liveText").textContent = "DISCONNECTED";
+  }
+}
+poll();
+setInterval(poll, 3000);
+window.addEventListener("resize", () => { if(lastData) render(lastData); });
+</script>
+</body>
+</html>

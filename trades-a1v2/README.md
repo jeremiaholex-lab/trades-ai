@@ -169,6 +169,9 @@ trades-ai run
 
 # Morning report
 trades-ai report
+
+# Live dashboard (read-only; AI shadow panels included in v2):
+trades-ai dashboard                      # http://127.0.0.1:8788
 ```
 
 `run --once --dry-run` journals every decision it would have taken and places

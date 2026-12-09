@@ -216,6 +216,10 @@ trades-ai report
 trades-ai ai-eval        # shadow scorecard + promotion gate verdict
 trades-ai ai-review      # weekly deterministic findings + human-approved proposals
 trades-ai go-live-check  # Phase 8 readiness: every GO-LIVE gate, measured
+
+# Live dashboards (read-only, localhost; v2 adds AI shadow panels):
+trades-ai dashboard                      # v1 -> http://127.0.0.1:8787
+# inside trades-a1v2 instead:  trades-ai dashboard --port 8788
 ```
 
 `run --once --dry-run` journals every decision it would have taken and places

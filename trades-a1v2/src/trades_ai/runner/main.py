@@ -263,6 +263,17 @@ def _cmd_golive_check(args: argparse.Namespace, settings) -> int:
     return 0
 
 
+def _cmd_dashboard(args: argparse.Namespace, settings) -> int:
+    from trades_ai.dashboard.server import DashboardConfig, serve_dashboard
+
+    config = DashboardConfig(
+        title="trades-a1v2",
+        journal_path=journal_path(),
+        ai_enabled=getattr(settings, "ai_mode", "off") != "off",
+    )
+    return serve_dashboard(config, settings, host=args.host, port=args.port)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="trades-ai", description="Trading bot CLI")
     shared = argparse.ArgumentParser(add_help=False)
@@ -291,6 +302,10 @@ def build_parser() -> argparse.ArgumentParser:
     gl = sub.add_parser("go-live-check", help="Verify every Phase 8 go-live gate from journal data", parents=[shared])
     gl.add_argument("--out", default=None, help="write markdown report to this path instead of stdout")
 
+    dash = sub.add_parser("dashboard", help="Serve the read-only live dashboard (localhost)", parents=[shared])
+    dash.add_argument("--host", default="127.0.0.1")
+    dash.add_argument("--port", type=int, default=8788)
+
     return parser
 
 
@@ -315,6 +330,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "go-live-check":
         return _cmd_golive_check(args, settings)
+
+    if args.command == "dashboard":
+        return _cmd_dashboard(args, settings)
 
 
 if __name__ == "__main__":  # pragma: no cover
