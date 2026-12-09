@@ -28,6 +28,7 @@ import pandas as pd
 
 from trades_ai.backtest.engine import Trade
 from trades_ai.backtest.metrics import Metrics, compute_metrics
+from trades_ai.tools.parameter_grid import apply_parameters, find_parameter_card
 from trades_ai.tools.strategy_cards import _build_strategy as _build_strategy_for_name
 
 GATE_MIN_CLOSED_TRADES = 60
@@ -275,7 +276,7 @@ def gate_verdict(closed_by_class: dict, metrics_by_class: dict, span_days: float
 
 
 def evaluate_decisions(events, settings, bars_provider, generated_at: str | None = None,
-                       baseline_cards=None) -> EvalReport:
+                       baseline_cards=None, parameter_cards=None) -> EvalReport:
     """Score accepted ENTER shadow decisions in journal events.
 
     bars_provider(symbol) -> DataFrame (daily bars). Exceptions from the
@@ -309,6 +310,13 @@ def evaluate_decisions(events, settings, bars_provider, generated_at: str | None
         except Exception:
             outcomes.append(HypotheticalOutcome(str(event.ts), symbol, strategy_name, confidence, "invalid"))
             continue
+        selected_label = payload.get("parameter_set")
+        if selected_label:
+            param_card = find_parameter_card(parameter_cards or (), strategy_name, symbol, str(selected_label))
+            if param_card is None or not param_card.enabled:
+                outcomes.append(HypotheticalOutcome(str(event.ts), symbol, strategy_name, confidence, "invalid"))
+                continue
+            apply_parameters(strategy, param_card.parameters)
         bars = bars_for(symbol)
         if bars is None:
             outcomes.append(HypotheticalOutcome(str(event.ts), symbol, strategy_name, confidence, "no_data"))

@@ -209,8 +209,16 @@ candidate list — this is the "best currency/stock to endeavour in" mechanism.
   covered by tests and earlier live accepted decisions through the same decide().
 
 ### Phase 6 — Regime-adaptive parameter selection
-- [ ] Pre-backtested parameter grid (e.g. lookback 20/55, ATR mult 1.5/2.0/2.5);
+- [x] Pre-backtested parameter grid (e.g. lookback 20/55, ATR mult 1.5/2.0/2.5);
       AI selects among proven settings per regime. Still no invented parameters.
+      ✅ 2026-12-09 — grid backtested live into `PARAMETER_GRID.md` (30 cells, 29 gate-enabled;
+      only breakout QQQ lookback55_atr1.5 disabled). Decision schema gained validated
+      `parameter_set` (unproven label -> NO_TRADE); prompt renders proven sets with
+      regime-segment expectancy; execution applies selected lookback/ATR to the stop and
+      journals parameters; scheduler planned exits honor journaled parameters; ai-eval
+      simulation applies selected parameters. 9 Phase 6 tests + full suite 274 passed.
+      Caveat: regime segments are tiny-n (lookback55 cells: 7-13 trades) - context only;
+      overall gate remains the hard requirement and shadow evaluation judges choices forward.
 
 ### Phase 7 — Weekly offline learning loop
 - [ ] Weekly review report (AI drafts insights from journal + eval); proposed config/prompt

@@ -37,7 +37,7 @@ MIN_ENTER_CONFIDENCE = 0.5
 MIN_ENTER_EVIDENCE = 2
 MIN_THESIS_LEN = 10
 
-ALLOWED_KEYS = {"action", "symbol", "strategy", "confidence", "thesis", "evidence"}
+ALLOWED_KEYS = {"action", "symbol", "strategy", "parameter_set", "confidence", "thesis", "evidence"}
 _NUMBER_RE = re.compile(r"\$?\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+)")
 
 
@@ -51,6 +51,7 @@ class Decision:
     evidence: tuple[str, ...]
     accepted: bool
     rejection_reason: str | None = None
+    parameter_set: str | None = None
 
 
 def _rejected(reason: str, confidence: float = 0.0) -> Decision:
@@ -167,6 +168,9 @@ def validate_decision(raw: dict, packet: DecisionPacket) -> Decision:
 
     symbol = raw.get("symbol")
     strategy = raw.get("strategy")
+    parameter_set = raw.get("parameter_set")
+    if parameter_set is not None and not isinstance(parameter_set, str):
+        return _rejected("schema:bad_parameter_set", confidence)
     thesis = raw.get("thesis", "")
     evidence_raw = raw.get("evidence", [])
 
@@ -203,6 +207,13 @@ def validate_decision(raw: dict, packet: DecisionPacket) -> Decision:
         }
         if strategy not in approved:
             return _rejected("allowlist:strategy_not_approved", confidence)
+        if parameter_set:
+            proven = any(
+                c.enabled and c.strategy == strategy and c.symbol == symbol and c.label == parameter_set
+                for c in packet.parameter_cards
+            )
+            if not proven:
+                return _rejected("allowlist:parameter_not_proven", confidence)
         regime_allowed = packet.regime_allowed.get(symbol) if packet.regime_allowed else None
         if regime_allowed is not None and strategy not in regime_allowed:
             return _rejected("allowlist:regime_restricted", confidence)
@@ -232,6 +243,7 @@ def validate_decision(raw: dict, packet: DecisionPacket) -> Decision:
         evidence=evidence,
         accepted=True,
         rejection_reason=None,
+        parameter_set=parameter_set if action == ACTION_ENTER else None,
     )
 
 

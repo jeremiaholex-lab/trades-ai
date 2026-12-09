@@ -23,17 +23,25 @@ from trades_ai.tools.account_state import build_account_state
 from trades_ai.tools.journal_stats import stats_from_journal
 from trades_ai.tools.market_snapshot import REGIME_HIGH_VOL, snapshot_for_symbol
 from trades_ai.tools.news_digest import digest_from_feed
+from trades_ai.tools.parameter_grid import approved_parameter_cards, load_parameter_grid
 from trades_ai.tools.scanner import scan_universe
 from trades_ai.tools.strategy_cards import approved_menu, load_baseline_cards
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 BASELINE_PATH = PROJECT_ROOT / "BASELINE.md"
+PARAMETER_GRID_PATH = PROJECT_ROOT / "PARAMETER_GRID.md"
 
 
 def _approved_cards():
     if not BASELINE_PATH.exists():
         return ()
     return approved_menu(load_baseline_cards(BASELINE_PATH))
+
+
+def _approved_parameter_cards():
+    if not PARAMETER_GRID_PATH.exists():
+        return ()
+    return approved_parameter_cards(load_parameter_grid(PARAMETER_GRID_PATH))
 
 
 def build_shadow_packet(settings, market, journal, broker, feed=None, now=None,
@@ -82,6 +90,7 @@ def build_shadow_packet(settings, market, journal, broker, feed=None, now=None,
         news=news,
         journal_stats=stats_from_journal(journal),
         strategy_cards=cards,
+        parameter_cards=_approved_parameter_cards(),
         account=account,
         regime_allowed=regime_allowed,
         as_of=as_of,
@@ -96,6 +105,7 @@ def _journal_ai_decision(journal, decision, settings, packet, prompt_hash, mode,
         "action": decision.action,
         "symbol": decision.symbol,
         "strategy": decision.strategy,
+        "parameter_set": decision.parameter_set,
         "confidence": decision.confidence,
         "thesis": decision.thesis,
         "evidence": list(decision.evidence),

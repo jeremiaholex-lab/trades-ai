@@ -450,6 +450,12 @@ class Runner:
                 if len(bars) < 30:
                     continue
                 strategy = cls(**self._strategy_kwargs(name, cls))
+                selected_params = entry.get("parameters") or {}
+                if selected_params:
+                    accepted = set(getattr(cls.__init__, "__code__").co_varnames[1:])
+                    for key, value in selected_params.items():
+                        if key in accepted:
+                            setattr(strategy, key, value)
                 exits = strategy.exits(bars)
             except Exception as exc:
                 self._error(position.symbol, exc, "could not evaluate the exit signal")
@@ -553,13 +559,18 @@ class Runner:
                 and not event.payload.get("exit")
                 and not event.payload.get("dry_run")
             ):
-                entries[event.symbol] = {
+                entry = {
                     "client_order_id": event.payload.get("client_order_id"),
                     "stop": event.payload.get("stop_price"),
                     "price": event.payload.get("price"),
                     "qty": event.payload.get("qty"),
                     "strategy": event.payload.get("strategy"),
                 }
+                # Phase 6: AI entries may carry selected parameters; planned
+                # exit evaluation must use the same parameters as entry.
+                if event.payload.get("parameters"):
+                    entry["parameters"] = event.payload["parameters"]
+                entries[event.symbol] = entry
             elif event.kind == "order_filled":
                 entries.pop(event.symbol, None)
         return entries

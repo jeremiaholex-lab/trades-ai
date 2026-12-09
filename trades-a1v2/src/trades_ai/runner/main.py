@@ -148,14 +148,22 @@ def _cmd_ai_eval(args: argparse.Namespace, settings) -> int:
     def provider(symbol):
         return market.bars(symbol, lookback_days=lookback)
 
-    from trades_ai.ai.shadow import BASELINE_PATH
+    from trades_ai.ai.shadow import BASELINE_PATH, PARAMETER_GRID_PATH
+    from trades_ai.tools.parameter_grid import load_parameter_grid
     from trades_ai.tools.strategy_cards import load_baseline_cards
 
     try:
         baseline_cards = load_baseline_cards(BASELINE_PATH)
     except Exception:
         baseline_cards = None
-    report = evaluate_decisions(events, settings, bars_provider=provider, baseline_cards=baseline_cards)
+    try:
+        parameter_cards = load_parameter_grid(PARAMETER_GRID_PATH)
+    except Exception:
+        parameter_cards = None
+    report = evaluate_decisions(
+        events, settings, bars_provider=provider,
+        baseline_cards=baseline_cards, parameter_cards=parameter_cards,
+    )
     text = build_eval_report(report)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")

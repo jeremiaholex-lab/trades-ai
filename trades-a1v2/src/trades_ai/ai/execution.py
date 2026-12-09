@@ -31,6 +31,7 @@ from trades_ai.ai.client import LLMClient
 from trades_ai.ai.decision import ACTION_ENTER, ACTION_EXIT, ACTION_NO_TRADE, Decision, decide
 from trades_ai.ai.prompt import PROMPT_VERSION, build_user_prompt
 from trades_ai.ai.shadow import _journal_ai_decision, build_shadow_packet
+from trades_ai.tools.parameter_grid import ParameterSet, apply_parameters, find_parameter_card
 from trades_ai.tools.strategy_cards import _build_strategy as _build_strategy_for_name
 
 
@@ -92,7 +93,7 @@ def _positions_by_symbol(broker) -> dict[str, object]:
         return {}
 
 
-def _execute_enter(decision, settings, market, journal, broker, risk, now, dry_run) -> dict:
+def _execute_enter(decision, settings, market, journal, broker, risk, now, dry_run, parameter_cards=()) -> dict:
     symbol = decision.symbol
     strategy_name = decision.strategy
 
@@ -127,6 +128,19 @@ def _execute_enter(decision, settings, market, journal, broker, risk, now, dry_r
 
     price = float(bars["close"].iloc[-1])
     strategy = _build_strategy_for_name(strategy_name, settings)
+    # Phase 6: apply the validated parameter selection (defense in depth -
+    # validation already enforced proven sets, execution re-checks).
+    if decision.parameter_set:
+        card = find_parameter_card(parameter_cards, strategy_name, symbol, decision.parameter_set)
+        if card is None or not card.enabled:
+            return {"status": "skipped", "reason": "parameter_not_proven", "kind": "entry"}
+        params = card.parameters
+    else:
+        params = ParameterSet(
+            lookback=int(getattr(strategy, "lookback", 20)),
+            atr_stop_mult=float(getattr(strategy, "atr_stop_mult", 2.0)),
+        )
+    apply_parameters(strategy, params)
     stop = float(strategy.stop_price(bars, len(bars) - 1))
 
     sized = risk.size(
@@ -159,6 +173,8 @@ def _execute_enter(decision, settings, market, journal, broker, risk, now, dry_r
             "strategy": strategy_name,
             "dry_run": dry_run,
             "source": "ai",
+            "parameters": {"lookback": params.lookback, "atr_stop_mult": params.atr_stop_mult},
+            "parameter_set": params.label,
             "ai_confidence": decision.confidence,
             "ai_thesis": decision.thesis,
         },
@@ -177,6 +193,8 @@ def _execute_enter(decision, settings, market, journal, broker, risk, now, dry_r
     return {
         "status": "submitted", "kind": "entry", "qty": sized.qty, "price": price,
         "stop_price": sized.stop_price, "client_order_id": recorded_coid,
+        "parameters": {"lookback": params.lookback, "atr_stop_mult": params.atr_stop_mult},
+        "parameter_set": params.label,
     }
 
 
@@ -253,7 +271,10 @@ def run_paper_cycle(settings, market, journal, broker, risk, client=None, feed=N
     effective_now = now if isinstance(now, datetime) else datetime.now().astimezone()
     try:
         if decision.accepted and decision.action == ACTION_ENTER:
-            execution = _execute_enter(decision, settings, market, journal, broker, risk, effective_now, dry_run)
+            execution = _execute_enter(
+                decision, settings, market, journal, broker, risk, effective_now, dry_run,
+                parameter_cards=packet.parameter_cards if packet else (),
+            )
         elif decision.accepted and decision.action == ACTION_EXIT:
             execution = _execute_exit(decision, settings, market, journal, broker, effective_now, dry_run)
         elif not decision.accepted:
