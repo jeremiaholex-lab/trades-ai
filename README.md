@@ -95,6 +95,19 @@ dry-run cycle. Get paper keys at
 Your keys are only written to `.env` on your machine; they are never sent
 anywhere else, and `config/settings.yaml` ships with `mode: paper`.
 
+**trades-a1v2 (experimental AI version)** has its **own separate installer** — same
+prompts-for-credentials flow, installs into `~\trades-a1v2` (this v1 install is untouched):
+
+```powershell
+irm https://raw.githubusercontent.com/jeremiaholex-lab/trades-ai/master/trades-a1v2/install.ps1 | iex
+```
+
+While this repo is private, the git variant works with your stored GitHub credentials:
+
+```powershell
+git clone https://github.com/jeremiaholex-lab/trades-ai.git $HOME\trades-ai-src; & $HOME\trades-ai-src\trades-a1v2\install.ps1
+```
+
 ### Manual setup (same steps by hand)
 
 ```powershell

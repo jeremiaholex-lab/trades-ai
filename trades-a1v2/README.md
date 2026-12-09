@@ -5,6 +5,22 @@
 > v2 has its own `.venv`, `.env` (blank template — fill in your **paper** keys), and journal.
 > Baseline control metrics live in [`BASELINE.md`](BASELINE.md).
 
+## Install trades-a1v2 separately (one-liner, PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/jeremiaholex-lab/trades-ai/master/trades-a1v2/install.ps1 | iex
+```
+
+While the GitHub repo is private, use the git variant (uses your stored GitHub credentials):
+
+```powershell
+git clone https://github.com/jeremiaholex-lab/trades-ai.git $HOME\trades-ai-src; & $HOME\trades-ai-src\trades-a1v2\install.ps1
+```
+
+Either way it installs **only** `trades-a1v2` into `~\trades-a1v2` (v1's `~\trades-ai`
+is untouched), then asks in-terminal for Alpaca paper keys (required), LLM key/base/model
+(optional), and a Discord webhook (optional), writing them to `trades-a1v2\.env`.
+
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue) ![Paper trading](https://img.shields.io/badge/trading-paper-green) ![166 tests passing](https://img.shields.io/badge/tests-166_passing-brightgreen) ![Runs on Fly.io](https://img.shields.io/badge/host-fly.io-purple)
 
 A stock and crypto trading bot for Alpaca. It trades three simple, tested
