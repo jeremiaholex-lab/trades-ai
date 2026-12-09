@@ -35,6 +35,7 @@ from trades_ai.ai.eval import (
     gate_verdict,
 )
 from trades_ai.ai.review import Finding, Proposal, WeeklyReview, build_weekly_review
+from trades_ai.ai.golive import GateCheck, GoLiveReport, ai_paper_fills, build_golive_report, evaluate_go_live
 
 __all__ = [
     "ACTION_ENTER",
@@ -45,6 +46,8 @@ __all__ = [
     "DecisionPacket",
     "EvalReport",
     "Finding",
+    "GateCheck",
+    "GoLiveReport",
     "HypotheticalOutcome",
     "Proposal",
     "WeeklyReview",
@@ -53,12 +56,15 @@ __all__ = [
     "PROMPT_VERSION",
     "SYSTEM_PROMPT",
     "build_shadow_packet",
+    "ai_paper_fills",
     "blended_baseline_expectancy",
     "build_eval_report",
+    "build_golive_report",
     "build_weekly_review",
     "build_user_prompt",
     "decide",
     "evaluate_decisions",
+    "evaluate_go_live",
     "gate_verdict",
     "evidence_ids",
     "llm_client_from_settings",

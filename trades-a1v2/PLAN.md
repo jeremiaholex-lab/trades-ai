@@ -234,8 +234,17 @@ candidate list — this is the "best currency/stock to endeavour in" mechanism.
       findings intact). Eval outcomes now also carry parameter_set.
 
 ### Phase 8 — Live (only if all gates pass)
+- [x] Readiness machinery: `trades-ai go-live-check` (`ai/golive.py`) verifies every
+      GO-LIVE item from journal evidence (shadow verdict/sample, 90-day paper span,
+      60+ AI fills joined to source=ai entries with reconstructed R expectancy,
+      drawdown < 10%, zero stop_unprotected, live switches still off). Broker already
+      refuses live without hand-set ALPACA_LIVE_CONFIRM=I_UNDERSTAND. ✅ 2026-12-09 —
+      8 checker tests + full suite 292 passed; live run on current journal: NOT READY
+      (0 shadow closed trades, 0 AI paper fills, 0.1-day journal span; safety checks pass).
 - [ ] 10% of intended capital, 3 months; scale only if live expectancy remains positive
       and DD < 10%. Kill switch: stop the process (unchanged).
+      🔄 Blocked on gates by design: Phase 4 PROMOTE_CANDIDATE, then Phase 5 paper
+      (3 months / 60+ executed trades). Manual flip sequence is printed by go-live-check.
 
 ## 9. Testing plan
 

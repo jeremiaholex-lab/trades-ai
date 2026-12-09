@@ -224,6 +224,45 @@ def _cmd_ai_review(args: argparse.Namespace, settings) -> int:
     return 0
 
 
+def _cmd_golive_check(args: argparse.Namespace, settings) -> int:
+    from trades_ai.ai.eval import default_lookback_days, evaluate_decisions
+    from trades_ai.ai.golive import build_golive_report, evaluate_go_live
+    from trades_ai.ai.shadow import BASELINE_PATH, PARAMETER_GRID_PATH
+    from trades_ai.tools.parameter_grid import load_parameter_grid
+    from trades_ai.tools.strategy_cards import load_baseline_cards
+
+    journal = Journal(journal_path())
+    events = journal.events()
+    market = MarketData(settings)
+    lookback = default_lookback_days(events)
+
+    def provider(symbol):
+        return market.bars(symbol, lookback_days=lookback)
+
+    try:
+        baseline_cards = load_baseline_cards(BASELINE_PATH)
+    except Exception:
+        baseline_cards = None
+    try:
+        parameter_cards = load_parameter_grid(PARAMETER_GRID_PATH)
+    except Exception:
+        parameter_cards = None
+
+    eval_report = evaluate_decisions(
+        events, settings, bars_provider=provider,
+        baseline_cards=baseline_cards, parameter_cards=parameter_cards,
+    )
+    report = evaluate_go_live(events, settings, eval_report)
+    text = build_golive_report(report)
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(text, encoding="utf-8")
+        print(f"go-live check written: {args.out} ready={report.ready}")
+    else:
+        print(text)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="trades-ai", description="Trading bot CLI")
     shared = argparse.ArgumentParser(add_help=False)
@@ -249,6 +288,9 @@ def build_parser() -> argparse.ArgumentParser:
     rev.add_argument("--out", default=None, help="report path (default: reports/ai-review-<date>.md)")
     rev.add_argument("--no-ai", action="store_true", help="skip the AI draft summary (deterministic only)")
 
+    gl = sub.add_parser("go-live-check", help="Verify every Phase 8 go-live gate from journal data", parents=[shared])
+    gl.add_argument("--out", default=None, help="write markdown report to this path instead of stdout")
+
     return parser
 
 
@@ -270,6 +312,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "ai-review":
         return _cmd_ai_review(args, settings)
+
+    if args.command == "go-live-check":
+        return _cmd_golive_check(args, settings)
 
 
 if __name__ == "__main__":  # pragma: no cover
