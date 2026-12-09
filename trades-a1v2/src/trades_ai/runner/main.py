@@ -173,6 +173,57 @@ def _cmd_ai_eval(args: argparse.Namespace, settings) -> int:
     return 0
 
 
+def _cmd_ai_review(args: argparse.Namespace, settings) -> int:
+    from datetime import datetime, timezone
+
+    from trades_ai.ai.client import LLMClient
+    from trades_ai.ai.eval import default_lookback_days, evaluate_decisions
+    from trades_ai.ai.review import build_weekly_review
+    from trades_ai.ai.shadow import BASELINE_PATH, PARAMETER_GRID_PATH
+    from trades_ai.tools.journal_stats import stats_from_journal
+    from trades_ai.tools.parameter_grid import load_parameter_grid
+    from trades_ai.tools.strategy_cards import load_baseline_cards
+
+    journal = Journal(journal_path())
+    events = journal.events()
+    market = MarketData(settings)
+    lookback = default_lookback_days(events)
+
+    def provider(symbol):
+        return market.bars(symbol, lookback_days=lookback)
+
+    try:
+        baseline_cards = load_baseline_cards(BASELINE_PATH)
+    except Exception:
+        baseline_cards = None
+    try:
+        parameter_cards = load_parameter_grid(PARAMETER_GRID_PATH)
+    except Exception:
+        parameter_cards = None
+
+    eval_report = evaluate_decisions(
+        events, settings, bars_provider=provider,
+        baseline_cards=baseline_cards, parameter_cards=parameter_cards,
+    )
+    review = build_weekly_review(
+        events, eval_report,
+        journal_stats=stats_from_journal(journal),
+        client=None if args.no_ai else LLMClient(settings),
+    )
+    if args.out:
+        out_path = Path(args.out)
+    else:
+        today = datetime.now(timezone.utc).date().isoformat()
+        out_path = Path("reports") / f"ai-review-{today}.md"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(review.markdown, encoding="utf-8")
+    print(
+        f"weekly review written: {out_path} verdict={eval_report.verdict} "
+        f"findings={len(review.findings)} proposals={len(review.proposals)} ai_draft={review.ai_draft_status}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="trades-ai", description="Trading bot CLI")
     shared = argparse.ArgumentParser(add_help=False)
@@ -194,6 +245,10 @@ def build_parser() -> argparse.ArgumentParser:
     ev = sub.add_parser("ai-eval", help="Score shadow AI decisions hypothetically", parents=[shared])
     ev.add_argument("--out", default=None, help="write markdown report to this path instead of stdout")
 
+    rev = sub.add_parser("ai-review", help="Weekly offline review (deterministic findings + optional AI draft)", parents=[shared])
+    rev.add_argument("--out", default=None, help="report path (default: reports/ai-review-<date>.md)")
+    rev.add_argument("--no-ai", action="store_true", help="skip the AI draft summary (deterministic only)")
+
     return parser
 
 
@@ -212,6 +267,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "ai-eval":
         return _cmd_ai_eval(args, settings)
+
+    if args.command == "ai-review":
+        return _cmd_ai_review(args, settings)
 
 
 if __name__ == "__main__":  # pragma: no cover

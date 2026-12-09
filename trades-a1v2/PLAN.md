@@ -221,8 +221,17 @@ candidate list — this is the "best currency/stock to endeavour in" mechanism.
       overall gate remains the hard requirement and shadow evaluation judges choices forward.
 
 ### Phase 7 — Weekly offline learning loop
-- [ ] Weekly review report (AI drafts insights from journal + eval); proposed config/prompt
+- [x] Weekly review report (AI drafts insights from journal + eval); proposed config/prompt
       changes require backtest evidence + human approval + reviewed commit.
+      ✅ 2026-12-09 — `trades-ai ai-review` (`ai/review.py`): deterministic findings
+      (gate progress, rejection storms, calibration inversion, class-vs-baseline,
+      parameter concentration) + numbered proposals with backtest-required flags;
+      optional AI draft narrative is numbers-checked against the deterministic text
+      and omitted on any failure. Nothing applies proposals automatically — approval
+      is an explicit human decision + reviewed commit. 10 review tests + full suite
+      284 passed; live run wrote reports/ai-review-2026-12-09.md (verdict
+      INSUFFICIENT_DATA, draft unavailable during provider outage, deterministic
+      findings intact). Eval outcomes now also carry parameter_set.
 
 ### Phase 8 — Live (only if all gates pass)
 - [ ] 10% of intended capital, 3 months; scale only if live expectancy remains positive

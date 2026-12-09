@@ -54,6 +54,7 @@ class HypotheticalOutcome:
     pnl: float | None = None
     r_multiple: float | None = None
     exit_reason: str | None = None  # stop | signal | open_at_eval
+    parameter_set: str | None = None
 
 
 @dataclass(frozen=True)
@@ -95,12 +96,13 @@ def _cost(price: float, bps: float) -> float:
 
 
 def simulate_hypothetical(decision_ts, symbol: str, strategy_name: str, confidence: float,
-                          bars: pd.DataFrame, settings, strategy) -> HypotheticalOutcome:
+                          bars: pd.DataFrame, settings, strategy,
+                          parameter_set: str | None = None) -> HypotheticalOutcome:
     """One hypothetical trade, engine rules. Bar timestamps must be > the
     decision timestamp to be fillable (point-in-time: no same-bar fills)."""
     base = HypotheticalOutcome(
         decision_ts=str(decision_ts), symbol=symbol, strategy=strategy_name,
-        confidence=float(confidence), status="no_data",
+        confidence=float(confidence), status="no_data", parameter_set=parameter_set,
     )
     ts = _parse_ts(decision_ts)
     if ts is None or bars is None or len(bars) == 0:
@@ -169,7 +171,7 @@ def simulate_hypothetical(decision_ts, symbol: str, strategy_name: str, confiden
             decision_ts=str(decision_ts), symbol=symbol, strategy=strategy_name,
             confidence=float(confidence), status="open",
             entry_ts=entry_ts_str, entry_price=entry, qty=qty,
-            exit_reason="open_at_eval",
+            exit_reason="open_at_eval", parameter_set=parameter_set,
         )
 
     exit_price = exit_raw - _cost(exit_raw, total_bps)
@@ -180,7 +182,7 @@ def simulate_hypothetical(decision_ts, symbol: str, strategy_name: str, confiden
         entry_ts=entry_ts_str, exit_ts=df.index[exit_pos].isoformat(),
         entry_price=entry, exit_price=exit_price, qty=qty,
         pnl=pnl_per_share * qty, r_multiple=pnl_per_share / risk_per_share,
-        exit_reason=exit_reason,
+        exit_reason=exit_reason, parameter_set=parameter_set,
     )
 
 
@@ -314,14 +316,18 @@ def evaluate_decisions(events, settings, bars_provider, generated_at: str | None
         if selected_label:
             param_card = find_parameter_card(parameter_cards or (), strategy_name, symbol, str(selected_label))
             if param_card is None or not param_card.enabled:
-                outcomes.append(HypotheticalOutcome(str(event.ts), symbol, strategy_name, confidence, "invalid"))
+                outcomes.append(HypotheticalOutcome(
+                    str(event.ts), symbol, strategy_name, confidence, "invalid",
+                    parameter_set=str(selected_label)))
                 continue
             apply_parameters(strategy, param_card.parameters)
         bars = bars_for(symbol)
         if bars is None:
             outcomes.append(HypotheticalOutcome(str(event.ts), symbol, strategy_name, confidence, "no_data"))
             continue
-        outcomes.append(simulate_hypothetical(event.ts, symbol, strategy_name, confidence, bars, settings, strategy))
+        outcomes.append(simulate_hypothetical(
+            event.ts, symbol, strategy_name, confidence, bars, settings, strategy,
+            parameter_set=str(selected_label) if selected_label else None))
 
     closed = [o for o in outcomes if o.status == "closed"]
     closed_by_class: dict[str, list[HypotheticalOutcome]] = {"stock": [], "crypto": []}

@@ -34,6 +34,7 @@ from trades_ai.ai.eval import (
     evaluate_decisions,
     gate_verdict,
 )
+from trades_ai.ai.review import Finding, Proposal, WeeklyReview, build_weekly_review
 
 __all__ = [
     "ACTION_ENTER",
@@ -43,7 +44,10 @@ __all__ = [
     "Decision",
     "DecisionPacket",
     "EvalReport",
+    "Finding",
     "HypotheticalOutcome",
+    "Proposal",
+    "WeeklyReview",
     "LLMClient",
     "LLMUnavailable",
     "PROMPT_VERSION",
@@ -51,6 +55,7 @@ __all__ = [
     "build_shadow_packet",
     "blended_baseline_expectancy",
     "build_eval_report",
+    "build_weekly_review",
     "build_user_prompt",
     "decide",
     "evaluate_decisions",
