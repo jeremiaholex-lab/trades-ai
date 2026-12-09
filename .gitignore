@@ -1,4 +1,10 @@
 .env
+.env.bak*
+.env.*
+!.env.example
+.perch/
+/trades-ai/
+journal.sqlite-*
 .venv/
 .cache/
 journal.sqlite

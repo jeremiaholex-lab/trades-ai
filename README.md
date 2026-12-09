@@ -78,6 +78,25 @@ off, which is why the config ships it disabled.
 
 ## Setup
 
+### One-line install (Windows PowerShell)
+
+Paste this into PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/jeremiaholex-lab/trades-ai/master/install.ps1 | iex
+```
+
+It downloads this repo to `~\trades-ai`, checks for Python 3.12+ (offers a
+`winget` install if missing), asks for your **Alpaca paper** keys in the
+terminal, writes them to the local `.env` (gitignored — never commit it),
+creates `.venv`, installs with `pip install -e .`, and offers one safe
+dry-run cycle. Get paper keys at
+[app.alpaca.markets/paper](https://app.alpaca.markets/paper) → API Keys.
+Your keys are only written to `.env` on your machine; they are never sent
+anywhere else, and `config/settings.yaml` ships with `mode: paper`.
+
+### Manual setup (same steps by hand)
+
 ```powershell
 python -m venv .venv
 .venv\Scripts\activate
