@@ -20,7 +20,7 @@ advisor:
 ai:
   # off = no AI decisions. shadow = AI logs decisions every cycle, trades nothing extra.
   # paper = AI executes accepted ENTER/EXIT within the same risk limits (Phase 5).
-  mode: "off"  # quoted: bare `off` parses as YAML boolean false
+  mode: shadow
 costs:
   slippage_bps: 5
   crypto_fee_bps: 10
